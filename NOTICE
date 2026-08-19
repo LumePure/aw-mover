@@ -1,0 +1,5 @@
+This project was inspired by codex-claude-transfer (CCT):
+https://github.com/ahmojo/codex-claude-transfer
+
+CCT is distributed under the MIT License. Its safety model, relocation flow,
+and undo-journal design informed this project's initial implementation.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Workspace Migrate"
+  short_description: "Migrate workspaces and agent sessions safely"
+  default_prompt: "Use $agent-workspace-migrate to scan, plan, and safely migrate this workspace with its agent sessions."

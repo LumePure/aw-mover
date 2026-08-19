@@ -1,0 +1,8 @@
+/bin/
+/dist/
+/coverage.out
+.codegraph/
+.codebase-memory/
+*.exe
+*.test
+*.tmp
