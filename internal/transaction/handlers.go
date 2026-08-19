@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Q561608501/aw-mover/internal/agents/claude"
-	"github.com/Q561608501/aw-mover/internal/agents/codex"
-	"github.com/Q561608501/aw-mover/internal/agents/kimi"
-	"github.com/Q561608501/aw-mover/internal/digest"
-	"github.com/Q561608501/aw-mover/internal/fsops"
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/operations"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
-	"github.com/Q561608501/aw-mover/internal/sqlitestate"
+	"github.com/LumePure/aw-mover/internal/agents/claude"
+	"github.com/LumePure/aw-mover/internal/agents/codex"
+	"github.com/LumePure/aw-mover/internal/agents/kimi"
+	"github.com/LumePure/aw-mover/internal/digest"
+	"github.com/LumePure/aw-mover/internal/fsops"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/sqlitestate"
 )
 
 func (e *executor) applyOperation(ctx context.Context, operation model.Operation, step *model.StepRecord) error {

@@ -96,7 +96,7 @@ Set `AWM_STATE_HOME` to override this location.
 The repository includes `skills/agent-workspace-migrate`. After publishing or cloning the repository, install it with Agent Skills CLI and target Claude Code and Codex:
 
 ```powershell
-skills add https://github.com/Q561608501/aw-mover.git -g --skill agent-workspace-migrate --agent claude-code codex -y
+skills add https://github.com/LumePure/aw-mover.git -g --skill agent-workspace-migrate --agent claude-code codex -y
 ```
 
 The Skill requires explicit user confirmation before live `apply` or destructive recovery options.

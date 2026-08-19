@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/Q561608501/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/model"
 )
 
 type Result struct {

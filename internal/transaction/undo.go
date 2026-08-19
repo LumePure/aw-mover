@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/processcheck"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/processcheck"
 )
 
 func Undo(_ context.Context, journalPath string, options UndoOptions) (model.Journal, error) {

@@ -8,12 +8,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Q561608501/aw-mover/internal/agents"
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/planner"
-	"github.com/Q561608501/aw-mover/internal/scanner"
-	"github.com/Q561608501/aw-mover/internal/state"
-	"github.com/Q561608501/aw-mover/internal/transaction"
+	"github.com/LumePure/aw-mover/internal/agents"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/planner"
+	"github.com/LumePure/aw-mover/internal/scanner"
+	"github.com/LumePure/aw-mover/internal/state"
+	"github.com/LumePure/aw-mover/internal/transaction"
 )
 
 const Version = "0.1.0-dev"

@@ -15,11 +15,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Q561608501/aw-mover/internal/digest"
-	"github.com/Q561608501/aw-mover/internal/fileid"
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/operations"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/digest"
+	"github.com/LumePure/aw-mover/internal/fileid"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/pathmap"
 )
 
 const maxTextScanSize = 16 << 20

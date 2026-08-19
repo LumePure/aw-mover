@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/Q561608501/aw-mover/internal/digest"
-	"github.com/Q561608501/aw-mover/internal/fileid"
-	"github.com/Q561608501/aw-mover/internal/fsops"
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/operations"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
-	"github.com/Q561608501/aw-mover/internal/sqlitestate"
-	"github.com/Q561608501/aw-mover/internal/state"
+	"github.com/LumePure/aw-mover/internal/digest"
+	"github.com/LumePure/aw-mover/internal/fileid"
+	"github.com/LumePure/aw-mover/internal/fsops"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/sqlitestate"
+	"github.com/LumePure/aw-mover/internal/state"
 )
 
 func Verify(ctx context.Context, journalPath string) error {

@@ -10,12 +10,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Q561608501/aw-mover/internal/agentscan"
-	"github.com/Q561608501/aw-mover/internal/digest"
-	"github.com/Q561608501/aw-mover/internal/jsonlines"
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/operations"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/agentscan"
+	"github.com/LumePure/aw-mover/internal/digest"
+	"github.com/LumePure/aw-mover/internal/jsonlines"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/pathmap"
 )
 
 const AgentName = "claude"

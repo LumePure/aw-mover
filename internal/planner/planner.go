@@ -7,9 +7,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/operations"
-	"github.com/Q561608501/aw-mover/internal/state"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/state"
 )
 
 func Create(report model.ScanReport) (model.Plan, error) {

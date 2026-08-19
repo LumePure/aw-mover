@@ -8,11 +8,11 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/Q561608501/aw-mover/internal/digest"
-	"github.com/Q561608501/aw-mover/internal/model"
-	"github.com/Q561608501/aw-mover/internal/processcheck"
-	"github.com/Q561608501/aw-mover/internal/state"
-	"github.com/Q561608501/aw-mover/internal/workspace"
+	"github.com/LumePure/aw-mover/internal/digest"
+	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/processcheck"
+	"github.com/LumePure/aw-mover/internal/state"
+	"github.com/LumePure/aw-mover/internal/workspace"
 )
 
 type ApplyOptions struct {

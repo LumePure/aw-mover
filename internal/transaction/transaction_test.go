@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Q561608501/aw-mover/internal/agents"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
-	"github.com/Q561608501/aw-mover/internal/planner"
-	"github.com/Q561608501/aw-mover/internal/scanner"
-	"github.com/Q561608501/aw-mover/internal/sqlitestate"
-	"github.com/Q561608501/aw-mover/internal/state"
+	"github.com/LumePure/aw-mover/internal/agents"
+	"github.com/LumePure/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/planner"
+	"github.com/LumePure/aw-mover/internal/scanner"
+	"github.com/LumePure/aw-mover/internal/sqlitestate"
+	"github.com/LumePure/aw-mover/internal/state"
 )
 
 func TestApplyVerifyUndoAcrossAllAgents(t *testing.T) {

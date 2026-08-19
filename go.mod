@@ -1,4 +1,4 @@
-module github.com/Q561608501/aw-mover
+module github.com/LumePure/aw-mover
 
 go 1.25.0
 

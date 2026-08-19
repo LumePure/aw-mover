@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/Q561608501/aw-mover/internal/agents/claude"
-	"github.com/Q561608501/aw-mover/internal/agents/codex"
-	"github.com/Q561608501/aw-mover/internal/agents/kimi"
-	"github.com/Q561608501/aw-mover/internal/agentscan"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/agents/claude"
+	"github.com/LumePure/aw-mover/internal/agents/codex"
+	"github.com/LumePure/aw-mover/internal/agents/kimi"
+	"github.com/LumePure/aw-mover/internal/agentscan"
+	"github.com/LumePure/aw-mover/internal/pathmap"
 )
 
 type Options struct {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Q561608501/aw-mover/internal/operations"
-	"github.com/Q561608501/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/pathmap"
 )
 
 func TestScanAndRewriteSessionWithDescendantCWD(t *testing.T) {

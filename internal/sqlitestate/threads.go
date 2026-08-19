@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 
-	"github.com/Q561608501/aw-mover/internal/pathmap"
+	"github.com/LumePure/aw-mover/internal/pathmap"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 )

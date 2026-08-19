@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/Q561608501/aw-mover/internal/cli"
+	"github.com/LumePure/aw-mover/internal/cli"
 )
 
 func main() {
