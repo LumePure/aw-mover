@@ -11,6 +11,7 @@ import (
 
 	"github.com/LumePure/aw-mover/internal/digest"
 	"github.com/LumePure/aw-mover/internal/fileid"
+	"github.com/LumePure/aw-mover/internal/fsutil"
 	"github.com/LumePure/aw-mover/internal/model"
 	"github.com/LumePure/aw-mover/internal/pathmap"
 )
@@ -89,6 +90,14 @@ func CopyWorkspace(source, staging, finalTarget string, manifest model.Workspace
 }
 
 func VerifyWorkspace(root string, manifest model.WorkspaceManifest, source, target string, hashOverrides map[string]string) error {
+	return verifyWorkspace(root, manifest, source, target, hashOverrides, false)
+}
+
+func VerifyWorkspaceSubset(root string, manifest model.WorkspaceManifest, source, target string, hashOverrides map[string]string) error {
+	return verifyWorkspace(root, manifest, source, target, hashOverrides, true)
+}
+
+func verifyWorkspace(root string, manifest model.WorkspaceManifest, source, target string, hashOverrides map[string]string, allowExtras bool) error {
 	expectedFiles := make(map[string]model.FileEntry, len(manifest.Files))
 	for _, entry := range manifest.Files {
 		expectedFiles[filepath.ToSlash(entry.Path)] = entry
@@ -117,9 +126,12 @@ func VerifyWorkspace(root string, manifest model.WorkspaceManifest, source, targ
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if entry.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsLink(path, entry) {
 			expected, ok := expectedLinks[rel]
 			if !ok {
+				if allowExtras {
+					return nil
+				}
 				return fmt.Errorf("unexpected symlink: %s", rel)
 			}
 			got, err := os.Readlink(path)
@@ -138,6 +150,12 @@ func VerifyWorkspace(root string, manifest model.WorkspaceManifest, source, targ
 		}
 		if entry.IsDir() {
 			if _, ok := expectedDirs[rel]; !ok {
+				if allowExtras {
+					if !hasExpectedPrefix(rel, expectedFiles, expectedDirs, expectedLinks) {
+						return filepath.SkipDir
+					}
+					return nil
+				}
 				return fmt.Errorf("unexpected directory: %s", rel)
 			}
 			foundDirs[rel] = struct{}{}
@@ -145,6 +163,9 @@ func VerifyWorkspace(root string, manifest model.WorkspaceManifest, source, targ
 		}
 		expected, ok := expectedFiles[rel]
 		if !ok {
+			if allowExtras {
+				return nil
+			}
 			return fmt.Errorf("unexpected file: %s", rel)
 		}
 		sha, err := digest.File(path)
@@ -179,6 +200,178 @@ func VerifyWorkspace(root string, manifest model.WorkspaceManifest, source, targ
 			len(foundFiles), len(expectedFiles), len(foundDirs), len(expectedDirs), len(foundLinks), len(expectedLinks))
 	}
 	return nil
+}
+
+func hasExpectedPrefix(rel string, files map[string]model.FileEntry, dirs map[string]struct{}, links map[string]model.SymlinkEntry) bool {
+	prefix := strings.Trim(filepath.ToSlash(rel), "/") + "/"
+	for path := range files {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	for path := range dirs {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	for path := range links {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// MergeWorkspace copies only source entries that are absent from target. An
+// existing file is accepted only when its digest matches; no target content is
+// overwritten. The callback records each newly created path for transaction
+// rollback before it is published.
+func MergeWorkspace(source, target string, manifest model.WorkspaceManifest, beforeCreate func(string) error) error {
+	if info, err := os.Lstat(target); err != nil {
+		return err
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("merge target is not a plain directory: %s", target)
+	}
+	ensureDir := func(rel string) error { return nil }
+	var ensure func(string) error
+	ensure = func(rel string) error {
+		rel = filepath.ToSlash(filepath.Clean(rel))
+		if rel == "." || rel == "" {
+			return nil
+		}
+		path := filepath.Join(target, filepath.FromSlash(rel))
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			parent := filepath.ToSlash(filepath.Dir(rel))
+			if parent != "." && parent != rel {
+				if err := ensure(parent); err != nil {
+					return err
+				}
+			}
+			if err := beforeCreate(path); err != nil {
+				return err
+			}
+			if err := os.Mkdir(path, 0o755); err != nil {
+				return err
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("merge parent conflicts with non-directory: %s", path)
+		}
+		return nil
+	}
+	_ = ensureDir
+	for _, rel := range manifest.DirectoryPaths {
+		if err := ensure(rel); err != nil {
+			return err
+		}
+	}
+	firstHardlink := map[string]string{}
+	for _, entry := range manifest.Files {
+		if err := ensure(filepath.ToSlash(filepath.Dir(entry.Path))); err != nil {
+			return err
+		}
+		sourcePath := filepath.Join(source, filepath.FromSlash(entry.Path))
+		targetPath := filepath.Join(target, filepath.FromSlash(entry.Path))
+		info, err := os.Lstat(targetPath)
+		if os.IsNotExist(err) {
+			if entry.InternalRefs > 1 && entry.FileID != "" && firstHardlink[entry.FileID] != "" {
+				if err := beforeCreate(targetPath); err != nil {
+					return err
+				}
+				if err := os.Link(firstHardlink[entry.FileID], targetPath); err != nil {
+					return err
+				}
+				continue
+			}
+			sha, err := digest.File(sourcePath)
+			if err != nil {
+				return err
+			}
+			if sha != entry.SHA256 {
+				return fmt.Errorf("source file changed during merge: %s", sourcePath)
+			}
+			if err := beforeCreate(targetPath); err != nil {
+				return err
+			}
+			if err := CopyFile(sourcePath, targetPath, fs.FileMode(entry.Mode)); err != nil {
+				return err
+			}
+			if entry.InternalRefs > 1 && entry.FileID != "" {
+				firstHardlink[entry.FileID] = targetPath
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("merge file conflicts with non-file: %s", targetPath)
+		}
+		sha, err := digest.File(targetPath)
+		if err != nil {
+			return err
+		}
+		if sha != entry.SHA256 {
+			return fmt.Errorf("target file content conflict: %s", targetPath)
+		}
+		if entry.InternalRefs > 1 && entry.FileID != "" {
+			id, _, err := fileid.Read(targetPath)
+			if err != nil {
+				return err
+			}
+			if previous := firstHardlink[entry.FileID]; previous != "" {
+				previousID, _, err := fileid.Read(previous)
+				if err != nil || previousID != id {
+					return fmt.Errorf("target hardlink relation conflict: %s", targetPath)
+				}
+			} else {
+				firstHardlink[entry.FileID] = targetPath
+			}
+		}
+	}
+	for _, entry := range manifest.Symlinks {
+		if err := ensure(filepath.ToSlash(filepath.Dir(entry.Path))); err != nil {
+			return err
+		}
+		targetPath := filepath.Join(target, filepath.FromSlash(entry.Path))
+		want := entry.Target
+		if entry.Absolute && entry.Relation == "internal" {
+			var changed bool
+			want, changed = pathmap.RewritePrefix(want, source, target)
+			if !changed {
+				return fmt.Errorf("cannot map internal symlink %s", entry.Path)
+			}
+		}
+		info, err := os.Lstat(targetPath)
+		if os.IsNotExist(err) {
+			if err := beforeCreate(targetPath); err != nil {
+				return err
+			}
+			if err := os.Symlink(want, targetPath); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("merge link conflicts with non-link: %s", targetPath)
+		}
+		got, err := os.Readlink(targetPath)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("target link conflict: %s", targetPath)
+		}
+	}
+	return VerifyWorkspaceSubset(target, manifest, source, target, nil)
 }
 
 func CopyPath(source, target string) error {
@@ -220,7 +413,7 @@ func CopyPath(source, target string) error {
 		if rel != "." {
 			destination = filepath.Join(target, rel)
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsLink(path, entry) {
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err

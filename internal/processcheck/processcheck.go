@@ -17,6 +17,9 @@ var watchedProcesses = map[string]struct{}{
 	// state, so it must be closed during a migration as well.
 	"grok": {}, "grok.exe": {},
 	"orca": {}, "orca.exe": {},
+	"orca-terminal-daemon.exe": {},
+	"cc-switch":                {}, "cc-switch.exe": {},
+	"kimi-cu": {}, "kimi-cu.exe": {},
 }
 
 func EnsureAgentsStopped() error {

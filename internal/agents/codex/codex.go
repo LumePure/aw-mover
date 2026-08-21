@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/LumePure/aw-mover/internal/agentscan"
@@ -51,7 +52,7 @@ type fileGroup struct {
 	Global    globalInspection
 }
 
-func Scan(ctx context.Context, homes []string, source, target string) (agentscan.Result, error) {
+func Scan(ctx context.Context, homes []string, source, target string, excluded ...string) (agentscan.Result, error) {
 	var result agentscan.Result
 	homes = existingHomes(homes)
 	for _, home := range homes {
@@ -62,7 +63,7 @@ func Scan(ctx context.Context, homes []string, source, target string) (agentscan
 		result.Homes = append(result.Homes, model.AgentHome{Agent: AgentName, Path: home, Kind: kind})
 	}
 
-	rollouts, err := collectRollouts(homes, source, target)
+	rollouts, err := collectRollouts(homes, source, target, excluded)
 	if err != nil {
 		return result, err
 	}
@@ -70,10 +71,10 @@ func Scan(ctx context.Context, homes []string, source, target string) (agentscan
 		if len(group.Rollout.Matches) == 0 {
 			continue
 		}
-		appendRollout(&result, group, source, target)
+		appendRollout(&result, group, source, target, excluded)
 	}
 
-	globalStates, err := collectGlobalStates(homes, source, target)
+	globalStates, err := collectGlobalStates(homes, source, target, excluded)
 	if err != nil {
 		return result, err
 	}
@@ -81,7 +82,7 @@ func Scan(ctx context.Context, homes []string, source, target string) (agentscan
 		if len(group.Global.Matches) == 0 && len(group.Global.Unknown) == 0 {
 			continue
 		}
-		appendGlobalState(&result, group, source, target)
+		appendGlobalState(&result, group, source, target, excluded)
 	}
 
 	for _, home := range homes {
@@ -91,7 +92,7 @@ func Scan(ctx context.Context, homes []string, source, target string) (agentscan
 		} else if err != nil {
 			return result, err
 		}
-		rows, err := sqlitestate.FindThreadRows(ctx, path, source, target)
+		rows, err := sqlitestate.FindThreadRowsExcept(ctx, path, source, target, excluded)
 		if err != nil {
 			result.Findings = append(result.Findings, model.Finding{
 				Code: "codex-sqlite-scan-failed", Severity: model.SeverityError,
@@ -137,7 +138,7 @@ func existingHomes(homes []string) []string {
 	return result
 }
 
-func collectRollouts(homes []string, source, target string) ([]fileGroup, error) {
+func collectRollouts(homes []string, source, target string, excluded []string) ([]fileGroup, error) {
 	groups := map[string]*fileGroup{}
 	for _, home := range homes {
 		root := filepath.Join(home, "sessions")
@@ -165,7 +166,7 @@ func collectRollouts(homes []string, source, target string) ([]fileGroup, error)
 				if err != nil {
 					return err
 				}
-				group = &fileGroup{FileID: id, LinkCount: links, Data: data, Rollout: inspectRollout(data, source, target)}
+				group = &fileGroup{FileID: id, LinkCount: links, Data: data, Rollout: inspectRollout(data, source, target, excluded)}
 				groups[key] = group
 			}
 			group.Paths = appendUniquePath(group.Paths, path)
@@ -178,7 +179,7 @@ func collectRollouts(homes []string, source, target string) ([]fileGroup, error)
 	return sortedGroups(groups), nil
 }
 
-func collectGlobalStates(homes []string, source, target string) ([]fileGroup, error) {
+func collectGlobalStates(homes []string, source, target string, excluded []string) ([]fileGroup, error) {
 	groups := map[string]*fileGroup{}
 	for _, home := range homes {
 		path := filepath.Join(home, ".codex-global-state.json")
@@ -201,7 +202,7 @@ func collectGlobalStates(homes []string, source, target string) ([]fileGroup, er
 			if err != nil {
 				return nil, err
 			}
-			inspected, err := inspectGlobalState(data, source, target)
+			inspected, err := inspectGlobalState(data, source, target, excluded...)
 			if err != nil {
 				return nil, fmt.Errorf("decode Codex global state %s: %w", path, err)
 			}
@@ -213,7 +214,7 @@ func collectGlobalStates(homes []string, source, target string) ([]fileGroup, er
 	return sortedGroups(groups), nil
 }
 
-func appendRollout(result *agentscan.Result, group fileGroup, source, target string) {
+func appendRollout(result *agentscan.Result, group fileGroup, source, target string, excluded []string) {
 	sort.Strings(group.Paths)
 	primary := group.Paths[0]
 	sha := digest.Bytes(group.Data)
@@ -253,7 +254,7 @@ func appendRollout(result *agentscan.Result, group fileGroup, source, target str
 	}
 	params, _ := json.Marshal(operations.CodexRolloutParams{
 		Primary: primary, Aliases: aliases, OldRoot: source, NewRoot: target,
-		BeforeSHA256: sha, ExpectedRewrites: len(group.Rollout.Matches),
+		BeforeSHA256: sha, ExpectedRewrites: len(group.Rollout.Matches), ExcludedRoots: excluded,
 	})
 	result.Candidates = append(result.Candidates, model.Operation{
 		ID: agentscan.StableID("codex-rollout", group.FileID, primary), Kind: model.OperationCodexRollout,
@@ -261,7 +262,7 @@ func appendRollout(result *agentscan.Result, group fileGroup, source, target str
 	})
 }
 
-func appendGlobalState(result *agentscan.Result, group fileGroup, source, target string) {
+func appendGlobalState(result *agentscan.Result, group fileGroup, source, target string, excluded []string) {
 	sort.Strings(group.Paths)
 	primary := group.Paths[0]
 	assetID := agentscan.StableID("codex-global-state", group.FileID, primary)
@@ -295,7 +296,7 @@ func appendGlobalState(result *agentscan.Result, group fileGroup, source, target
 	}
 	params, _ := json.Marshal(operations.CodexGlobalStateParams{
 		Path: primary, Aliases: aliases, OldRoot: source, NewRoot: target,
-		BeforeSHA256: sha, ExpectedRewrites: len(group.Global.Matches),
+		BeforeSHA256: sha, ExpectedRewrites: len(group.Global.Matches), ExcludedRoots: excluded,
 	})
 	result.Candidates = append(result.Candidates, model.Operation{
 		ID: agentscan.StableID("codex-global-state", group.FileID, primary), Kind: model.OperationCodexGlobalState,
@@ -348,7 +349,7 @@ func databaseDigests(path string) ([]operations.FileDigest, error) {
 	return result, nil
 }
 
-func inspectRollout(data []byte, source, target string) rolloutInspection {
+func inspectRollout(data []byte, source, target string, excluded []string) rolloutInspection {
 	var result rolloutInspection
 	for _, line := range jsonlines.Split(data) {
 		if len(bytes.TrimSpace(line.Content)) == 0 {
@@ -368,7 +369,7 @@ func inspectRollout(data []byte, source, target string) rolloutInspection {
 		if record.Type != "session_meta" {
 			continue
 		}
-		if proposed, changed := pathmap.RewritePrefix(record.Payload.CWD, source, target); changed {
+		if proposed, changed := pathmap.RewritePrefixExcept(record.Payload.CWD, source, target, excluded); changed {
 			result.Matches = append(result.Matches, pathMatch{
 				Line: line.Number, Pointer: "/payload/cwd", Value: record.Payload.CWD, Proposed: proposed, ID: record.Payload.ID,
 			})
@@ -378,6 +379,10 @@ func inspectRollout(data []byte, source, target string) rolloutInspection {
 }
 
 func RewriteRollout(data []byte, source, target string) ([]byte, int, error) {
+	return RewriteRolloutExcept(data, source, target, nil)
+}
+
+func RewriteRolloutExcept(data []byte, source, target string, excluded []string) ([]byte, int, error) {
 	lines := jsonlines.Split(data)
 	rewrites := 0
 	for index := range lines {
@@ -398,7 +403,7 @@ func RewriteRollout(data []byte, source, target string) ([]byte, int, error) {
 		if err := json.Unmarshal(payload["cwd"], &cwd); err != nil {
 			continue
 		}
-		proposed, changed := pathmap.RewritePrefix(cwd, source, target)
+		proposed, changed := pathmap.RewritePrefixExcept(cwd, source, target, excluded)
 		if !changed {
 			continue
 		}
@@ -427,14 +432,17 @@ func RewriteRollout(data []byte, source, target string) ([]byte, int, error) {
 	return jsonlines.Join(lines), rewrites, nil
 }
 
-func inspectGlobalState(data []byte, source, target string) (globalInspection, error) {
+func inspectGlobalState(data []byte, source, target string, excluded ...string) (globalInspection, error) {
 	var result globalInspection
 	value, err := jsonx.Decode(data)
 	if err != nil {
 		return result, err
 	}
 	jsonx.VisitStrings(value, func(visit jsonx.StringVisit) {
-		proposed, changed := pathmap.RewritePrefix(visit.Value, source, target)
+		if ignoredGlobalPointer(visit.Pointer) {
+			return
+		}
+		proposed, changed := pathmap.RewritePrefixExcept(visit.Value, source, target, excluded)
 		if !changed {
 			return
 		}
@@ -448,7 +456,15 @@ func inspectGlobalState(data []byte, source, target string) (globalInspection, e
 	return result, nil
 }
 
+func ignoredGlobalPointer(pointer string) bool {
+	return strings.HasPrefix(pointer, "/electron-persisted-atom-state/prompt-history/")
+}
+
 func RewriteGlobalState(data []byte, source, target string) ([]byte, int, error) {
+	return RewriteGlobalStateExcept(data, source, target, nil)
+}
+
+func RewriteGlobalStateExcept(data []byte, source, target string, excluded []string) ([]byte, int, error) {
 	value, err := jsonx.Decode(data)
 	if err != nil {
 		return nil, 0, err
@@ -457,7 +473,7 @@ func RewriteGlobalState(data []byte, source, target string) ([]byte, int, error)
 		if !allowedGlobalPointer(pointer) {
 			return value, false
 		}
-		return pathmap.RewritePrefix(value, source, target)
+		return pathmap.RewritePrefixExcept(value, source, target, excluded)
 	})
 	encoded, err := jsonx.Encode(value)
 	if err != nil {
@@ -470,6 +486,14 @@ func allowedGlobalPointer(pointer string) bool {
 	parts := strings.Split(pointer, "/")
 	if len(parts) == 3 && (parts[1] == "project-order" || parts[1] == "active-workspace-roots") {
 		return true
+	}
+	if len(parts) == 3 && parts[1] == "electron-saved-workspace-roots" {
+		_, err := strconv.Atoi(parts[2])
+		return err == nil
+	}
+	if len(parts) == 5 && parts[1] == "local-projects" && parts[3] == "rootPaths" {
+		_, err := strconv.Atoi(parts[4])
+		return err == nil
 	}
 	return len(parts) == 4 && parts[1] == "thread-project-assignments" && parts[3] == "cwd"
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/LumePure/aw-mover/internal/digest"
 	"github.com/LumePure/aw-mover/internal/fileid"
+	"github.com/LumePure/aw-mover/internal/fsutil"
 	"github.com/LumePure/aw-mover/internal/model"
 	"github.com/LumePure/aw-mover/internal/operations"
 	"github.com/LumePure/aw-mover/internal/pathmap"
@@ -32,7 +33,15 @@ type Result struct {
 	Candidates []model.Operation
 }
 
+type ScanOptions struct {
+	MergeExisting bool
+}
+
 func Scan(source, target string, excludes []string) (Result, error) {
+	return ScanWithOptions(source, target, excludes, ScanOptions{})
+}
+
+func ScanWithOptions(source, target string, excludes []string, options ScanOptions) (Result, error) {
 	var result Result
 	info, err := os.Stat(source)
 	if err != nil {
@@ -47,15 +56,24 @@ func Scan(source, target string, excludes []string) (Result, error) {
 	}
 	result.Excludes = cleanExcludes
 
-	if _, err := os.Lstat(target); err == nil {
-		result.Findings = append(result.Findings, model.Finding{
-			Code:       "target-exists",
-			Severity:   model.SeverityError,
-			Message:    "目标目录已经存在，首版不执行目录合并",
-			Paths:      []string{target},
-			Blocking:   true,
-			Resolution: "选择不存在的目标目录，或先处理现有目录",
-		})
+	targetExists := false
+	if info, err := os.Lstat(target); err == nil {
+		targetExists = true
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			result.Findings = append(result.Findings, model.Finding{
+				Code: "target-not-plain-directory", Severity: model.SeverityError,
+				Message: "目标必须是普通目录", Paths: []string{target}, Blocking: true,
+			})
+		} else if !options.MergeExisting {
+			result.Findings = append(result.Findings, model.Finding{
+				Code:       "target-exists",
+				Severity:   model.SeverityError,
+				Message:    "目标目录已经存在，未启用目录合并",
+				Paths:      []string{target},
+				Blocking:   true,
+				Resolution: "启用 merge-existing，或选择不存在的目标目录",
+			})
+		}
 	} else if !os.IsNotExist(err) {
 		return result, fmt.Errorf("inspect target: %w", err)
 	}
@@ -118,7 +136,7 @@ func Scan(source, target string, excludes []string) (Result, error) {
 			})
 		}
 
-		if entry.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsLink(path, entry) {
 			targetText, err := os.Readlink(path)
 			if err != nil {
 				return err
@@ -268,8 +286,13 @@ func Scan(source, target string, excludes []string) (Result, error) {
 	manifest.TreeDigest = manifestDigest(manifest)
 	result.Manifest = manifest
 	expandHardlinkPaths(manifest, generatedPaths)
+	if options.MergeExisting && targetExists {
+		result.Findings = append(result.Findings, inspectMergeConflicts(source, target, manifest)...)
+	}
 
-	copyParams, _ := json.Marshal(operations.WorkspaceCopyParams{Source: source, Target: target, Excludes: cleanExcludes})
+	copyParams, _ := json.Marshal(operations.WorkspaceCopyParams{
+		Source: source, Target: target, Excludes: cleanExcludes, MergeExisting: options.MergeExisting,
+	})
 	result.Candidates = append(result.Candidates, model.Operation{
 		ID:     "workspace-copy",
 		Kind:   model.OperationWorkspaceCopy,
@@ -294,6 +317,113 @@ func Scan(source, target string, excludes []string) (Result, error) {
 		})
 	}
 	return result, nil
+}
+
+func inspectMergeConflicts(source, target string, manifest model.WorkspaceManifest) []model.Finding {
+	var findings []model.Finding
+	seen := map[string]struct{}{}
+	add := func(code, message string, paths ...string) {
+		key := code + "\x00" + strings.Join(paths, "\x00")
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		findings = append(findings, model.Finding{
+			Code: code, Severity: model.SeverityError, Message: message, Paths: paths, Blocking: true,
+		})
+	}
+	checkParents := func(rel string) {
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		current := filepath.Clean(target)
+		for _, part := range parts[:maxInt(0, len(parts)-1)] {
+			current = filepath.Join(current, filepath.FromSlash(part))
+			info, err := os.Lstat(current)
+			if os.IsNotExist(err) {
+				return
+			}
+			if err != nil {
+				add("target-parent-inspection-failed", "无法检查目标路径父目录", current)
+				return
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				add("target-parent-conflict", "目标路径的父级不是普通目录", current)
+				return
+			}
+		}
+	}
+	for _, rel := range manifest.DirectoryPaths {
+		checkParents(rel)
+		path := filepath.Join(target, filepath.FromSlash(rel))
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			add("target-entry-inspection-failed", "无法检查目标目录条目", path)
+		} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			add("target-type-conflict", "源目录与目标条目类型冲突", path)
+		}
+	}
+	hardlinkIDs := map[string]string{}
+	for _, entry := range manifest.Files {
+		checkParents(entry.Path)
+		path := filepath.Join(target, filepath.FromSlash(entry.Path))
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			add("target-entry-inspection-failed", "无法检查目标文件条目", path)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			add("target-type-conflict", "源文件与目标条目类型冲突", path)
+			continue
+		}
+		sha, hashErr := digest.File(path)
+		if hashErr != nil {
+			add("target-file-inspection-failed", "无法读取目标文件摘要", path)
+		} else if sha != entry.SHA256 {
+			add("target-content-conflict", "源文件与目标文件内容不同，拒绝覆盖", path)
+		}
+		if entry.InternalRefs > 1 && entry.FileID != "" {
+			id, _, idErr := fileid.Read(path)
+			if idErr == nil {
+				if previous := hardlinkIDs[entry.FileID]; previous != "" && previous != id {
+					add("target-hardlink-conflict", "源硬链接组与目标硬链接关系不一致", previous, path)
+				}
+				hardlinkIDs[entry.FileID] = id
+			}
+		}
+	}
+	for _, entry := range manifest.Symlinks {
+		checkParents(entry.Path)
+		path := filepath.Join(target, filepath.FromSlash(entry.Path))
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			add("target-type-conflict", "源链接与目标条目类型冲突", path)
+			continue
+		}
+		got, readErr := os.Readlink(path)
+		want := entry.Target
+		if entry.Absolute && entry.Relation == "internal" {
+			want, _ = pathmap.RewritePrefix(want, source, target)
+		}
+		if readErr != nil || got != want {
+			add("target-link-conflict", "源链接与目标链接指向不同，拒绝覆盖", path)
+		}
+	}
+	return findings
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func expandHardlinkPaths(manifest model.WorkspaceManifest, paths map[string]struct{}) {

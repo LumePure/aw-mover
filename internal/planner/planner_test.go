@@ -52,4 +52,7 @@ func TestCreateWithResolutionAddsReviewedRewrite(t *testing.T) {
 	if len(plan.Operations) != 2 || plan.Operations[1].Kind != model.OperationWorkspaceRewriteText {
 		t.Fatalf("unexpected operations: %#v", plan.Operations)
 	}
+	if len(plan.ReviewedReferences) != 1 || plan.ReviewedReferences[0].Classification != model.ClassRewrite {
+		t.Fatalf("expected reviewed reference in plan: %#v", plan.ReviewedReferences)
+	}
 }

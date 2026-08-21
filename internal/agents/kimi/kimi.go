@@ -50,7 +50,7 @@ type stateMatch struct {
 	Proposed string
 }
 
-func Scan(home, source, target string) (agentscan.Result, error) {
+func Scan(home, source, target string, excluded ...string) (agentscan.Result, error) {
 	var result agentscan.Result
 	info, err := os.Stat(home)
 	if os.IsNotExist(err) {
@@ -63,17 +63,17 @@ func Scan(home, source, target string) (agentscan.Result, error) {
 		return result, fmt.Errorf("KimiCode home is not a directory: %s", home)
 	}
 	result.Homes = append(result.Homes, model.AgentHome{Agent: AgentName, Path: home})
-	if err := scanLegacy(&result, home, source, target); err != nil {
+	if err := scanLegacy(&result, home, source, target, excluded); err != nil {
 		return result, err
 	}
-	if err := scanV2(&result, home, source, target); err != nil {
+	if err := scanV2(&result, home, source, target, excluded); err != nil {
 		return result, err
 	}
 	sortResult(&result)
 	return result, nil
 }
 
-func scanLegacy(result *agentscan.Result, home, source, target string) error {
+func scanLegacy(result *agentscan.Result, home, source, target string, excluded []string) error {
 	registryPath := filepath.Join(home, "kimi.json")
 	data, err := os.ReadFile(registryPath)
 	if os.IsNotExist(err) {
@@ -102,7 +102,7 @@ func scanLegacy(result *agentscan.Result, home, source, target string) error {
 		if workDir != "" {
 			targetRoots[pathmap.CompareKey(workDir)] = struct{}{}
 		}
-		newRoot, changed := pathmap.RewritePrefix(workDir, source, target)
+		newRoot, changed := pathmap.RewritePrefixExcept(workDir, source, target, excluded)
 		if !changed {
 			continue
 		}
@@ -121,10 +121,10 @@ func scanLegacy(result *agentscan.Result, home, source, target string) error {
 			})
 		}
 	}
-	return appendMappings(result, FormatLegacy, home, registryPath, "", data, nil, mappings)
+	return appendMappings(result, FormatLegacy, home, registryPath, "", data, nil, mappings, excluded)
 }
 
-func scanV2(result *agentscan.Result, home, source, target string) error {
+func scanV2(result *agentscan.Result, home, source, target string, excluded []string) error {
 	registryPath := filepath.Join(home, "workspaces.json")
 	indexPath := filepath.Join(home, "session_index.jsonl")
 	registryData, registryErr := os.ReadFile(registryPath)
@@ -146,7 +146,7 @@ func scanV2(result *agentscan.Result, home, source, target string) error {
 				for id, raw := range workspaces {
 					entry, _ := raw.(map[string]any)
 					root, _ := entry["root"].(string)
-					newRoot, changed := pathmap.RewritePrefix(root, source, target)
+					newRoot, changed := pathmap.RewritePrefixExcept(root, source, target, excluded)
 					if !changed {
 						continue
 					}
@@ -157,11 +157,14 @@ func scanV2(result *agentscan.Result, home, source, target string) error {
 	}
 	indexEntries := parseIndex(indexData)
 	for _, entry := range indexEntries {
-		newRoot, changed := pathmap.RewritePrefix(entry.WorkDir, source, target)
+		newRoot, changed := pathmap.RewritePrefixExcept(entry.WorkDir, source, target, excluded)
 		if !changed {
 			continue
 		}
 		addMapping(mappingByRoot, entry.WorkDir, newRoot, pathmap.EncodeKimiWorkspace(entry.WorkDir))
+		if workspaceID := indexedWorkspaceID(home, entry); workspaceID != "" {
+			addMapping(mappingByRoot, entry.WorkDir, newRoot, workspaceID)
+		}
 	}
 	canonicalSource := pathmap.EncodeKimiWorkspace(source)
 	canonicalDir := filepath.Join(home, "sessions", canonicalSource)
@@ -185,7 +188,22 @@ func scanV2(result *agentscan.Result, home, source, target string) error {
 	if indexErr != nil {
 		indexData = nil
 	}
-	return appendMappings(result, FormatV2, home, registryPath, indexPath, registryData, indexData, mappings)
+	return appendMappings(result, FormatV2, home, registryPath, indexPath, registryData, indexData, mappings, excluded)
+}
+
+func indexedWorkspaceID(home string, entry indexLine) string {
+	if entry.SessionDir == "" || entry.SessionID == "" {
+		return ""
+	}
+	relative, err := filepath.Rel(filepath.Join(home, "sessions"), filepath.Clean(entry.SessionDir))
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(relative), "/")
+	if len(parts) != 2 || parts[0] == "" || parts[0] == "." || parts[0] == ".." || parts[1] != entry.SessionID {
+		return ""
+	}
+	return parts[0]
 }
 
 func addMapping(byRoot map[string]*mapping, oldRoot, newRoot, oldID string) {
@@ -203,7 +221,7 @@ func addMapping(byRoot map[string]*mapping, oldRoot, newRoot, oldID string) {
 	item.OldIDs = append(item.OldIDs, oldID)
 }
 
-func appendMappings(result *agentscan.Result, format, home, registryPath, indexPath string, registryData, indexData []byte, mappings []mapping) error {
+func appendMappings(result *agentscan.Result, format, home, registryPath, indexPath string, registryData, indexData []byte, mappings []mapping, excluded []string) error {
 	if len(mappings) == 0 {
 		return nil
 	}
@@ -249,7 +267,7 @@ func appendMappings(result *agentscan.Result, format, home, registryPath, indexP
 						return err
 					}
 				}
-				opID, records, err := appendSession(result, format, home, sessionID, oldID, item, sourceDir, targetDir)
+				opID, records, err := appendSession(result, format, home, sessionID, oldID, item, sourceDir, targetDir, excluded)
 				if err != nil {
 					return err
 				}
@@ -272,7 +290,7 @@ func appendMappings(result *agentscan.Result, format, home, registryPath, indexP
 	}
 	params := operations.KimiRegistryParams{
 		Format: format, Home: home, RegistryPath: registryPath, IndexPath: indexPath,
-		BeforeRegistrySHA256: registrySHA, BeforeIndexSHA256: indexSHA, IndexRecords: indexRecords,
+		BeforeRegistrySHA256: registrySHA, BeforeIndexSHA256: indexSHA, IndexRecords: indexRecords, ExcludedRoots: excluded,
 	}
 	for _, item := range mappings {
 		params.Mappings = append(params.Mappings, operations.KimiWorkspaceMapping{
@@ -293,7 +311,7 @@ func appendMappings(result *agentscan.Result, format, home, registryPath, indexP
 	return nil
 }
 
-func appendSession(result *agentscan.Result, format, home, sessionID, oldID string, item mapping, sourceDir, targetDir string) (string, []operations.KimiIndexRecord, error) {
+func appendSession(result *agentscan.Result, format, home, sessionID, oldID string, item mapping, sourceDir, targetDir string, excluded []string) (string, []operations.KimiIndexRecord, error) {
 	before, err := digest.Path(sourceDir)
 	if err != nil {
 		return "", nil, err
@@ -301,7 +319,7 @@ func appendSession(result *agentscan.Result, format, home, sessionID, oldID stri
 	statePath := filepath.Join(sourceDir, "state.json")
 	var inspected stateInspection
 	if data, err := os.ReadFile(statePath); err == nil {
-		inspected, err = inspectState(data, item.OldRoot, item.NewRoot)
+		inspected, err = inspectState(data, item.OldRoot, item.NewRoot, excluded)
 		if err != nil {
 			return "", nil, fmt.Errorf("decode KimiCode state %s: %w", statePath, err)
 		}
@@ -336,7 +354,7 @@ func appendSession(result *agentscan.Result, format, home, sessionID, oldID stri
 	params, _ := json.Marshal(operations.KimiSessionParams{
 		Format: format, Home: home, SessionID: sessionID, OldWorkspaceID: oldID, NewWorkspaceID: item.NewID,
 		SourceDir: sourceDir, TargetDir: targetDir, OldRoot: item.OldRoot, NewRoot: item.NewRoot,
-		BeforeDigest: before, ExpectedRewrites: len(inspected.Matches),
+		BeforeDigest: before, ExpectedRewrites: len(inspected.Matches), ExcludedRoots: excluded,
 	})
 	opID := agentscan.StableID("kimi-session", format, sourceDir)
 	result.Candidates = append(result.Candidates, model.Operation{
@@ -349,14 +367,17 @@ func appendSession(result *agentscan.Result, format, home, sessionID, oldID stri
 	return opID, []operations.KimiIndexRecord{{SessionID: sessionID, SessionDir: targetDir, WorkDir: item.NewRoot}}, nil
 }
 
-func inspectState(data []byte, source, target string) (stateInspection, error) {
+func inspectState(data []byte, source, target string, excluded []string) (stateInspection, error) {
 	var result stateInspection
 	value, err := jsonx.Decode(data)
 	if err != nil {
 		return result, err
 	}
 	jsonx.VisitStrings(value, func(visit jsonx.StringVisit) {
-		proposed, changed := pathmap.RewritePrefix(visit.Value, source, target)
+		if ignoredStatePointer(visit.Pointer) {
+			return
+		}
+		proposed, changed := pathmap.RewritePrefixExcept(visit.Value, source, target, excluded)
 		if !changed {
 			return
 		}
@@ -370,7 +391,19 @@ func inspectState(data []byte, source, target string) (stateInspection, error) {
 	return result, nil
 }
 
+func ignoredStatePointer(pointer string) bool {
+	if pointer == "/title" || pointer == "/lastPrompt" {
+		return true
+	}
+	parts := strings.Split(pointer, "/")
+	return len(parts) == 4 && parts[1] == "agents" && parts[3] == "swarmItem"
+}
+
 func RewriteState(data []byte, source, target string) ([]byte, int, error) {
+	return RewriteStateExcept(data, source, target, nil)
+}
+
+func RewriteStateExcept(data []byte, source, target string, excluded []string) ([]byte, int, error) {
 	value, err := jsonx.Decode(data)
 	if err != nil {
 		return nil, 0, err
@@ -379,7 +412,7 @@ func RewriteState(data []byte, source, target string) ([]byte, int, error) {
 		if !allowedStatePointer(pointer) {
 			return value, false
 		}
-		return pathmap.RewritePrefix(value, source, target)
+		return pathmap.RewritePrefixExcept(value, source, target, excluded)
 	})
 	encoded, err := jsonx.Encode(value)
 	if err != nil {
@@ -523,6 +556,84 @@ func AppendIndex(data []byte, records []operations.KimiIndexRecord) ([]byte, int
 		count++
 	}
 	return jsonlines.Join(lines), count, nil
+}
+
+// RewriteIndex updates the workspace and session-directory references in the
+// KimiCode v2 session index while preserving unrelated JSON fields.
+func RewriteIndex(data []byte, mappings []operations.KimiWorkspaceMapping, sourceHome, targetHome string) ([]byte, int, error) {
+	lines := jsonlines.Split(data)
+	count := 0
+	for index := range lines {
+		line := &lines[index]
+		if len(strings.TrimSpace(string(line.Content))) == 0 {
+			continue
+		}
+		var document map[string]json.RawMessage
+		if err := json.Unmarshal(line.Content, &document); err != nil {
+			continue
+		}
+		changed := false
+		if raw, ok := document["workDir"]; ok {
+			var workDir string
+			if json.Unmarshal(raw, &workDir) == nil {
+				for _, mapping := range mappings {
+					if pathmap.CompareKey(workDir) != pathmap.CompareKey(mapping.OldRoot) {
+						continue
+					}
+					encoded, _ := json.Marshal(mapping.NewRoot)
+					document["workDir"] = encoded
+					changed = true
+					break
+				}
+			}
+		}
+		if raw, ok := document["sessionDir"]; ok {
+			var sessionDir string
+			if json.Unmarshal(raw, &sessionDir) == nil {
+				rewritten := sessionDir
+				if sourceHome != "" && targetHome != "" {
+					rewritten, _ = pathmap.RewritePrefix(rewritten, sourceHome, targetHome)
+				}
+				for _, mapping := range mappings {
+					for _, oldID := range mapping.OldWorkspaceIDs {
+						rewritten = replaceSessionWorkspaceID(rewritten, oldID, mapping.NewWorkspaceID)
+					}
+				}
+				if rewritten != sessionDir {
+					encoded, _ := json.Marshal(rewritten)
+					document["sessionDir"] = encoded
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		encoded, err := json.Marshal(document)
+		if err != nil {
+			return nil, count, err
+		}
+		line.Content = encoded
+		line.Ending = []byte{'\n'}
+		count++
+	}
+	return jsonlines.Join(lines), count, nil
+}
+
+func replaceSessionWorkspaceID(value, oldID, newID string) string {
+	if oldID == "" || newID == "" || oldID == newID {
+		return value
+	}
+	for _, separator := range []string{"/", `\`} {
+		oldPart := separator + "sessions" + separator + oldID
+		newPart := separator + "sessions" + separator + newID
+		lowerValue := strings.ToLower(value)
+		lowerOld := strings.ToLower(oldPart)
+		if index := strings.Index(lowerValue, lowerOld); index >= 0 {
+			return value[:index] + newPart + value[index+len(oldPart):]
+		}
+	}
+	return value
 }
 
 func parseIndex(data []byte) []indexLine {

@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -14,10 +15,11 @@ import (
 )
 
 type Options struct {
-	Source   string
-	Target   string
-	Excludes []string
-	Agents   agents.Options
+	Source        string
+	Target        string
+	Excludes      []string
+	MergeExisting bool
+	Agents        agents.Options
 }
 
 func Scan(ctx context.Context, options Options) (model.ScanReport, error) {
@@ -30,11 +32,15 @@ func Scan(ctx context.Context, options Options) (model.ScanReport, error) {
 	if err != nil {
 		return report, fmt.Errorf("target: %w", err)
 	}
-	workspaceResult, err := workspace.Scan(source, target, options.Excludes)
+	workspaceResult, err := workspace.ScanWithOptions(source, target, options.Excludes, workspace.ScanOptions{MergeExisting: options.MergeExisting})
 	if err != nil {
 		return report, err
 	}
-	agentResult, err := agents.Scan(ctx, source, target, options.Agents)
+	agentOptions := options.Agents
+	for _, exclude := range workspaceResult.Excludes {
+		agentOptions.ExcludedRoots = append(agentOptions.ExcludedRoots, filepath.Join(source, filepath.FromSlash(exclude)))
+	}
+	agentResult, err := agents.Scan(ctx, source, target, agentOptions)
 	if err != nil {
 		return report, err
 	}
@@ -44,7 +50,7 @@ func Scan(ctx context.Context, options Options) (model.ScanReport, error) {
 	}
 	report = model.ScanReport{
 		SchemaVersion: model.SchemaVersion, ID: id, CreatedAt: time.Now().UTC(),
-		Source: source, Target: target, Excludes: workspaceResult.Excludes,
+		Source: source, Target: target, Excludes: workspaceResult.Excludes, MergeExisting: options.MergeExisting,
 		Workspace:  workspaceResult.Manifest,
 		AgentHomes: agentResult.Homes,
 		Assets:     append([]model.Asset(nil), agentResult.Assets...),

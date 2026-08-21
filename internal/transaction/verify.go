@@ -56,7 +56,11 @@ func Verify(ctx context.Context, journalPath string) error {
 			}
 		}
 	}
-	if err := fsops.VerifyWorkspace(plan.Target, plan.Workspace, plan.Source, plan.Target, hashOverrides); err != nil {
+	verifyWorkspace := fsops.VerifyWorkspace
+	if plan.MergeExisting {
+		verifyWorkspace = fsops.VerifyWorkspaceSubset
+	}
+	if err := verifyWorkspace(plan.Target, plan.Workspace, plan.Source, plan.Target, hashOverrides); err != nil {
 		return fmt.Errorf("verify workspace: %w", err)
 	}
 	for _, operation := range plan.Operations {

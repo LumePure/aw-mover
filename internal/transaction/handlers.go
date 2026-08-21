@@ -54,6 +54,11 @@ func (e *executor) applyWorkspaceCopy(operation model.Operation, step *model.Ste
 	if pathmap.CompareKey(params.Source) != pathmap.CompareKey(e.plan.Source) || pathmap.CompareKey(params.Target) != pathmap.CompareKey(e.plan.Target) {
 		return fmt.Errorf("workspace copy paths do not match plan")
 	}
+	if params.MergeExisting {
+		return fsops.MergeWorkspace(params.Source, params.Target, e.plan.Workspace, func(path string) error {
+			return e.addBackup(step, path, nil)
+		})
+	}
 	if err := e.addBackup(step, params.Target, nil); err != nil {
 		return err
 	}
@@ -180,7 +185,7 @@ func (e *executor) applyClaudeSession(operation model.Operation, step *model.Ste
 	if err != nil {
 		return err
 	}
-	rewritten, count, err := claude.RewriteSession(data, params.OldRoot, params.NewRoot)
+	rewritten, count, err := claude.RewriteSessionExcept(data, params.OldRoot, params.NewRoot, params.ExcludedRoots)
 	if err != nil {
 		return err
 	}
@@ -196,12 +201,9 @@ func (e *executor) applyClaudeSession(operation model.Operation, step *model.Ste
 		if err := fsops.WriteFileAtomic(params.TargetFile, rewritten, mode); err != nil {
 			return err
 		}
-		if err := fsops.SafeRemove(params.SourceFile); err != nil {
-			return err
-		}
 	}
 	if params.SourceSidecar != "" && pathmap.CompareKey(params.SourceSidecar) != pathmap.CompareKey(params.TargetSidecar) {
-		if err := fsops.MovePath(params.SourceSidecar, params.TargetSidecar); err != nil {
+		if err := fsops.CopyPath(params.SourceSidecar, params.TargetSidecar); err != nil {
 			return err
 		}
 	}
@@ -222,7 +224,7 @@ func (e *executor) applyClaudeMemory(operation model.Operation, step *model.Step
 	if pathmap.CompareKey(params.SourceDir) == pathmap.CompareKey(params.TargetDir) {
 		return nil
 	}
-	return fsops.MovePath(params.SourceDir, params.TargetDir)
+	return fsops.CopyPath(params.SourceDir, params.TargetDir)
 }
 
 func (e *executor) applyCodexRollout(operation model.Operation, step *model.StepRecord) error {
@@ -240,7 +242,7 @@ func (e *executor) applyCodexRollout(operation model.Operation, step *model.Step
 	if err != nil {
 		return err
 	}
-	rewritten, count, err := codex.RewriteRollout(data, params.OldRoot, params.NewRoot)
+	rewritten, count, err := codex.RewriteRolloutExcept(data, params.OldRoot, params.NewRoot, params.ExcludedRoots)
 	if err != nil {
 		return err
 	}
@@ -269,7 +271,7 @@ func (e *executor) applyCodexGlobalState(operation model.Operation, step *model.
 	if err != nil {
 		return err
 	}
-	rewritten, count, err := codex.RewriteGlobalState(data, params.OldRoot, params.NewRoot)
+	rewritten, count, err := codex.RewriteGlobalStateExcept(data, params.OldRoot, params.NewRoot, params.ExcludedRoots)
 	if err != nil {
 		return err
 	}
@@ -344,7 +346,7 @@ func (e *executor) applyKimiSession(operation model.Operation, step *model.StepR
 	statePath := filepath.Join(params.TargetDir, "state.json")
 	count := 0
 	if data, err := os.ReadFile(statePath); err == nil {
-		rewritten, rewrites, err := kimi.RewriteState(data, params.OldRoot, params.NewRoot)
+		rewritten, rewrites, err := kimi.RewriteStateExcept(data, params.OldRoot, params.NewRoot, params.ExcludedRoots)
 		if err != nil {
 			return err
 		}
@@ -360,10 +362,6 @@ func (e *executor) applyKimiSession(operation model.Operation, step *model.StepR
 	if count != params.ExpectedRewrites {
 		return fmt.Errorf("KimiCode state rewrite count changed: got %d, want %d", count, params.ExpectedRewrites)
 	}
-	if err := fsops.SafeRemove(params.SourceDir); err != nil {
-		return err
-	}
-	fsops.RemoveEmptyParents(params.SourceDir, filepath.Join(params.Home, "sessions"))
 	return nil
 }
 

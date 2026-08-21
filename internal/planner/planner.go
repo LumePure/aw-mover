@@ -21,7 +21,7 @@ func CreateWithResolutions(report model.ScanReport, resolutions map[string]model
 	if report.SchemaVersion != model.SchemaVersion {
 		return plan, fmt.Errorf("unsupported scan schema version %d", report.SchemaVersion)
 	}
-	resolved, err := resolveWorkspaceReferences(report, resolutions)
+	resolved, reviewedReferences, err := resolveWorkspaceReferences(report, resolutions)
 	if err != nil {
 		return plan, err
 	}
@@ -49,16 +49,21 @@ func CreateWithResolutions(report model.ScanReport, resolutions map[string]model
 	plan = model.Plan{
 		SchemaVersion: model.SchemaVersion, ID: id, ScanID: report.ID, CreatedAt: time.Now().UTC(),
 		Source: report.Source, Target: report.Target, Excludes: append([]string(nil), report.Excludes...),
-		Workspace: report.Workspace, AgentHomes: append([]model.AgentHome(nil), report.AgentHomes...),
-		Findings: append([]model.Finding(nil), report.Findings...), Operations: operations,
+		MergeExisting:      report.MergeExisting,
+		Workspace:          report.Workspace,
+		AgentHomes:         append([]model.AgentHome(nil), report.AgentHomes...),
+		ReviewedReferences: reviewedReferences,
+		Findings:           append([]model.Finding(nil), report.Findings...),
+		Operations:         operations,
 	}
 	return plan, nil
 }
 
-func resolveWorkspaceReferences(report model.ScanReport, resolutions map[string]model.Classification) (model.ScanReport, error) {
+func resolveWorkspaceReferences(report model.ScanReport, resolutions map[string]model.Classification) (model.ScanReport, []model.ReviewedReference, error) {
 	known := map[string]struct{}{}
 	resolvedPaths := map[string]struct{}{}
 	rewritePaths := map[string]struct{}{}
+	reviewedByPath := map[string]model.ReviewedReference{}
 	for index := range report.References {
 		reference := &report.References[index]
 		if reference.Classification != model.ClassUnknown || !reference.Blocking || reference.Agent != "" {
@@ -72,22 +77,27 @@ func resolveWorkspaceReferences(report model.ScanReport, resolutions map[string]
 		switch classification {
 		case model.ClassRewrite, model.ClassHistorical, model.ClassExternal:
 		default:
-			return report, fmt.Errorf("invalid resolution %q for %s", classification, reference.ID)
+			return report, nil, fmt.Errorf("invalid resolution %q for %s", classification, reference.ID)
 		}
+		key := filepath.Clean(reference.Path)
+		if previous, exists := reviewedByPath[key]; exists && previous.Classification != classification {
+			return report, nil, fmt.Errorf("conflicting resolutions for %s", reference.Path)
+		}
+		reviewedByPath[key] = model.ReviewedReference{ID: reference.ID, Path: reference.Path, Classification: classification}
 		reference.Classification = classification
 		reference.Blocking = false
 		resolvedPaths[reference.Path] = struct{}{}
 		if classification == model.ClassRewrite {
 			rel, err := filepath.Rel(report.Source, reference.Path)
 			if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." {
-				return report, fmt.Errorf("reference %s is not inside the source workspace", reference.ID)
+				return report, nil, fmt.Errorf("reference %s is not inside the source workspace", reference.ID)
 			}
 			rewritePaths[filepath.ToSlash(rel)] = struct{}{}
 		}
 	}
 	for id := range resolutions {
 		if _, ok := known[id]; !ok {
-			return report, fmt.Errorf("resolution references unknown or non-workspace id %s", id)
+			return report, nil, fmt.Errorf("resolution references unknown or non-workspace id %s", id)
 		}
 	}
 	if len(resolvedPaths) > 0 {
@@ -105,10 +115,20 @@ func resolveWorkspaceReferences(report model.ScanReport, resolutions map[string]
 	if len(rewritePaths) > 0 {
 		expandHardlinkPaths(report.Workspace, rewritePaths)
 		if err := mergeRewritePaths(&report, rewritePaths); err != nil {
-			return report, err
+			return report, nil, err
 		}
 	}
-	return report, nil
+	reviewed := make([]model.ReviewedReference, 0, len(reviewedByPath))
+	for _, reference := range reviewedByPath {
+		reviewed = append(reviewed, reference)
+	}
+	sort.Slice(reviewed, func(i, j int) bool {
+		if reviewed[i].Path == reviewed[j].Path {
+			return reviewed[i].ID < reviewed[j].ID
+		}
+		return reviewed[i].Path < reviewed[j].Path
+	})
+	return report, reviewed, nil
 }
 
 func expandHardlinkPaths(manifest model.WorkspaceManifest, paths map[string]struct{}) {
@@ -154,7 +174,7 @@ func mergeRewritePaths(report *model.ScanReport, paths map[string]struct{}) erro
 	}
 	encoded, _ := json.Marshal(params)
 	report.Candidates = append(report.Candidates, model.Operation{
-		ID: "workspace-rewrite-reviewed-paths", Kind: model.OperationWorkspaceRewriteText,
+		ID: model.OperationWorkspaceRewriteReviewed, Kind: model.OperationWorkspaceRewriteText,
 		Phase: 20, DependsOn: []string{"workspace-copy"}, Params: encoded,
 	})
 	return nil

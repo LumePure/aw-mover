@@ -1,12 +1,12 @@
 # Agent Workspace Mover
 
-`awm` moves a local workspace to a new absolute path and migrates resumable session state for Claude Code, Codex, and KimiCode. It separates read-only discovery from an explicit, journaled transaction.
+`awm` copies a local workspace to a new absolute path and migrates resumable session state for Claude Code, Codex, and KimiCode. It also creates a portable, credential-free full agent-state backup for machine reinstalls. It separates read-only discovery from explicit, journaled transactions.
 
 Status: early development. Use a backup for important workspaces and inspect the generated plan before applying it.
 
 ## Why
 
-Moving a project directory is not only a filesystem operation. Agent clients persist absolute working directories in JSONL files, registries, and SQLite databases. Renaming or moving the workspace without updating those records can hide sessions or reopen them in the old path.
+Copying a project directory is not only a filesystem operation. Agent clients persist absolute working directories in JSONL files, registries, and SQLite databases. Copying the workspace without updating those records can hide sessions or reopen them in the old path.
 
 `awm` handles that state without adding a model API or gateway. An agent can review ambiguous project references through the bundled Skill, while the CLI performs deterministic copying, rewriting, verification, and rollback.
 
@@ -47,7 +47,7 @@ awm plan --scan '<scan.json>' `
   --resolve 'workspace-text-1=rewrite'
 ```
 
-Accepted decisions are `rewrite`, `historical`, and `external`. Unknown agent-state fields cannot be bypassed this way.
+Accepted decisions are `rewrite`, `historical`, and `external`. The decisions are persisted in the plan, so `apply` reuses the reviewed result after its source-state recheck. Unknown agent-state fields cannot be bypassed this way.
 
 Close Claude Code, Codex/Orca, and KimiCode before applying:
 
@@ -64,13 +64,34 @@ awm undo --journal '<journal.json>'
 
 `undo` checks post-migration digests and refuses to overwrite later changes. `--force` and `--skip-process-check` are explicit escape hatches and should only be used after reviewing the affected paths.
 
+## Full Agent-State Backup
+
+Create a backup of all supported Claude Code, Codex/Orca, and KimiCode sessions, including sessions without a workspace under the migrated directory:
+
+```powershell
+awm backup --out 'E:\YC-Migration-Backups\agent-state.zip' `
+  --map 'C:\Users\Administrator\Desktop\YC=E:\YC'
+```
+
+The backup contains session files, sidecars, Claude memory, KimiCode events and registries, Codex indexes, and relevant SQLite files with their `-wal`/`-shm` companions. It deliberately excludes provider configuration, API keys, MCP configuration, hooks, and authentication files.
+
+Restore it after reinstalling the clients:
+
+```powershell
+awm restore --bundle 'E:\YC-Migration-Backups\agent-state.zip' `
+  --map 'C:\Users\Administrator\Desktop\YC=E:\YC' `
+  --mode keep-local
+```
+
+`--map` may be repeated. Without a mapping, workspace paths are preserved. The restore uses a journal and rolls back on failure; close all agent clients before either command.
+
 ## Defaults
 
 `scan` checks these homes when no overrides are supplied:
 
 - Claude Code: `~/.claude`
 - Codex: `~/.codex`, `CODEX_HOME`, and `%APPDATA%/orca/codex-runtime-home/home`
-- KimiCode: `~/.kimi`
+- KimiCode: `~/.kimi-code` and historical `~/.kimi`
 
 Use repeatable `--claude-home`, `--codex-home`, or `--kimi-home` flags to replace a client's defaults.
 
@@ -81,11 +102,19 @@ Artifacts and transaction backups are stored under:
 
 Set `AWM_STATE_HOME` to override this location.
 
+## Copy and Retry Semantics
+
+- The workspace copy never deletes the source. A failed transaction rolls back its completed writes, so the source remains available for a retry.
+- Claude session files, sidecars, memory, and KimiCode session directories are copied to their target locations; their source copies remain in place.
+- Codex rollouts, Codex SQLite `threads.cwd`, and KimiCode registries belong to agent homes. They are backed up transactionally and rewritten in place because there is one shared home-level record, not a second workspace copy.
+- On Windows, atomic plan/journal JSON commits retry the final rename briefly because antivirus or endpoint-protection scans can temporarily hold the temporary file.
+- If a retry sees a changed source or conflicting target, stop and create a new scan and plan instead of bypassing the digest checks.
+
 ## Safety Model
 
-- The target must not exist; directory merging is intentionally unsupported.
+- Existing targets require `--merge-existing`; source entries are merged without deleting target-only files.
 - Copying occurs in a staging directory on the target volume and is verified before publication.
-- The source workspace remains untouched and is not deleted by `apply` or `undo`.
+- The source workspace remains in place and is not deleted by `apply` or `undo`.
 - Every mutable agent asset is backed up before modification.
 - Operation dependencies and source digests are frozen in the plan.
 - A failed apply automatically rolls completed work back in reverse order.

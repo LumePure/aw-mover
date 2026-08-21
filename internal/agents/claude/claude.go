@@ -32,7 +32,7 @@ type cwdMatch struct {
 	Proposed string
 }
 
-func Scan(home, source, target string) (agentscan.Result, error) {
+func Scan(home, source, target string, excluded ...string) (agentscan.Result, error) {
 	var result agentscan.Result
 	projects := filepath.Join(home, "projects")
 	if info, err := os.Stat(projects); os.IsNotExist(err) {
@@ -63,14 +63,14 @@ func Scan(home, source, target string) (agentscan.Result, error) {
 		if err != nil {
 			return err
 		}
-		inspected := inspectSession(data, source, target)
+		inspected := inspectSession(data, source, target, excluded)
 		if len(inspected.Matches) == 0 {
 			return nil
 		}
 		if pathmap.CompareKey(filepath.Dir(path)) == pathmap.CompareKey(sourceBucket) {
 			relevantInSourceBucket[pathmap.CompareKey(path)] = struct{}{}
 		}
-		return appendSession(&result, home, path, targetBucket, source, target, data, inspected)
+		return appendSession(&result, home, path, targetBucket, source, target, excluded, data, inspected)
 	})
 	if err != nil {
 		return result, fmt.Errorf("scan Claude sessions: %w", err)
@@ -115,7 +115,7 @@ func Scan(home, source, target string) (agentscan.Result, error) {
 	return result, nil
 }
 
-func appendSession(result *agentscan.Result, home, sourceFile, targetBucket, oldRoot, newRoot string, data []byte, inspected inspection) error {
+func appendSession(result *agentscan.Result, home, sourceFile, targetBucket, oldRoot, newRoot string, excluded []string, data []byte, inspected inspection) error {
 	sessionID := strings.TrimSuffix(filepath.Base(sourceFile), filepath.Ext(sourceFile))
 	targetFile := filepath.Join(targetBucket, sessionID+".jsonl")
 	sourceSidecar := filepath.Join(filepath.Dir(sourceFile), sessionID)
@@ -175,7 +175,7 @@ func appendSession(result *agentscan.Result, home, sourceFile, targetBucket, old
 	}
 	params, _ := json.Marshal(operations.ClaudeSessionParams{
 		Home: home, SessionID: sessionID, SourceFile: sourceFile, TargetFile: targetFile,
-		OldRoot: oldRoot, NewRoot: newRoot, BeforeSHA256: sha, ExpectedRewrites: len(inspected.Matches),
+		OldRoot: oldRoot, NewRoot: newRoot, BeforeSHA256: sha, ExpectedRewrites: len(inspected.Matches), ExcludedRoots: excluded,
 	})
 	if info, err := os.Stat(sourceSidecar); err == nil && info.IsDir() {
 		var decoded operations.ClaudeSessionParams
@@ -191,7 +191,7 @@ func appendSession(result *agentscan.Result, home, sourceFile, targetBucket, old
 	return nil
 }
 
-func inspectSession(data []byte, source, target string) inspection {
+func inspectSession(data []byte, source, target string, excluded []string) inspection {
 	var result inspection
 	for _, line := range jsonlines.Split(data) {
 		if len(bytes.TrimSpace(line.Content)) == 0 {
@@ -207,7 +207,7 @@ func inspectSession(data []byte, source, target string) inspection {
 		if record.CWD == "" {
 			continue
 		}
-		if proposed, changed := pathmap.RewritePrefix(record.CWD, source, target); changed {
+		if proposed, changed := pathmap.RewritePrefixExcept(record.CWD, source, target, excluded); changed {
 			result.Matches = append(result.Matches, cwdMatch{Line: line.Number, Value: record.CWD, Proposed: proposed})
 		} else {
 			result.OtherCWDs++
@@ -217,6 +217,10 @@ func inspectSession(data []byte, source, target string) inspection {
 }
 
 func RewriteSession(data []byte, source, target string) ([]byte, int, error) {
+	return RewriteSessionExcept(data, source, target, nil)
+}
+
+func RewriteSessionExcept(data []byte, source, target string, excluded []string) ([]byte, int, error) {
 	lines := jsonlines.Split(data)
 	rewrites := 0
 	for index := range lines {
@@ -236,7 +240,7 @@ func RewriteSession(data []byte, source, target string) ([]byte, int, error) {
 		if err := json.Unmarshal(raw, &cwd); err != nil {
 			continue
 		}
-		proposed, changed := pathmap.RewritePrefix(cwd, source, target)
+		proposed, changed := pathmap.RewritePrefixExcept(cwd, source, target, excluded)
 		if !changed {
 			continue
 		}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/LumePure/aw-mover/internal/agents"
+	"github.com/LumePure/aw-mover/internal/model"
 	"github.com/LumePure/aw-mover/internal/pathmap"
 	"github.com/LumePure/aw-mover/internal/planner"
 	"github.com/LumePure/aw-mover/internal/scanner"
@@ -72,7 +73,7 @@ func TestApplyVerifyUndoAcrossAllAgents(t *testing.T) {
 		t.Fatalf("source workspace must remain: %v", err)
 	}
 	assertExists(t, claudeTarget)
-	assertAbsent(t, claudeSource)
+	assertExists(t, claudeSource)
 	assertContains(t, rolloutA, target)
 	assertContains(t, rolloutB, target)
 	assertContains(t, globalState, target)
@@ -81,7 +82,7 @@ func TestApplyVerifyUndoAcrossAllAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertExists(t, kimiTarget)
-	assertAbsent(t, kimiSource)
+	assertExists(t, kimiSource)
 
 	undone, err := Undo(context.Background(), journalPath, UndoOptions{SkipProcessCheck: true})
 	if err != nil {
@@ -101,6 +102,95 @@ func TestApplyVerifyUndoAcrossAllAgents(t *testing.T) {
 	}
 	assertExists(t, kimiSource)
 	assertAbsent(t, kimiTarget)
+}
+
+func TestApplyAcceptsReviewedWorkspaceReferenceAndPreservesSource(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("AWM_STATE_HOME", filepath.Join(root, "awm-state"))
+	source := filepath.Join(root, "source")
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sourceFile := filepath.Join(source, "config.txt")
+	if err := os.WriteFile(sourceFile, []byte("workspace="+source+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := scanner.Scan(context.Background(), scanner.Options{Source: source, Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Code != "unknown-workspace-reference" {
+		t.Fatalf("expected one blocking workspace reference, got %#v", report.Findings)
+	}
+	if len(report.References) != 1 {
+		t.Fatalf("references = %d, want 1", len(report.References))
+	}
+	plan, err := planner.CreateWithResolutions(report, map[string]model.Classification{
+		report.References[0].ID: model.ClassRewrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.ReviewedReferences) != 1 {
+		t.Fatalf("reviewed references = %d, want 1", len(plan.ReviewedReferences))
+	}
+	planPath := filepath.Join(root, "plan.json")
+	if err := state.WriteJSONAtomic(planPath, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	journalPath, journal, err := Apply(context.Background(), planPath, ApplyOptions{SkipProcessCheck: true})
+	if err != nil {
+		t.Fatalf("apply reviewed plan: %v (journal=%#v)", err, journal)
+	}
+	if err := Verify(context.Background(), journalPath); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, sourceFile, source)
+	assertContains(t, filepath.Join(target, "config.txt"), target)
+	assertExists(t, sourceFile)
+}
+
+func TestApplyAcceptsLegacyReviewedWorkspaceOperation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("AWM_STATE_HOME", filepath.Join(root, "awm-state"))
+	source := filepath.Join(root, "source")
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "config.txt"), []byte("workspace="+source+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := scanner.Scan(context.Background(), scanner.Options{Source: source, Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.CreateWithResolutions(report, map[string]model.Classification{
+		report.References[0].ID: model.ClassRewrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This mirrors the frozen execution package plan created before the
+	// reviewedReferences field was persisted.
+	plan.ReviewedReferences = nil
+	planPath := filepath.Join(root, "legacy-plan.json")
+	if err := state.WriteJSONAtomic(planPath, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	journalPath, _, err := Apply(context.Background(), planPath, ApplyOptions{SkipProcessCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(context.Background(), journalPath); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, filepath.Join(target, "config.txt"), target)
 }
 
 func setupWorkspace(t *testing.T, source string) {

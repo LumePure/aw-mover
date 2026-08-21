@@ -6,9 +6,10 @@ type FileDigest struct {
 }
 
 type WorkspaceCopyParams struct {
-	Source   string   `json:"source"`
-	Target   string   `json:"target"`
-	Excludes []string `json:"excludes,omitempty"`
+	Source        string   `json:"source"`
+	Target        string   `json:"target"`
+	Excludes      []string `json:"excludes,omitempty"`
+	MergeExisting bool     `json:"mergeExisting,omitempty"`
 }
 
 type WorkspaceRewriteTextParams struct {
@@ -19,16 +20,17 @@ type WorkspaceRewriteTextParams struct {
 }
 
 type ClaudeSessionParams struct {
-	Home             string `json:"home"`
-	SessionID        string `json:"sessionId"`
-	SourceFile       string `json:"sourceFile"`
-	TargetFile       string `json:"targetFile"`
-	SourceSidecar    string `json:"sourceSidecar,omitempty"`
-	TargetSidecar    string `json:"targetSidecar,omitempty"`
-	OldRoot          string `json:"oldRoot"`
-	NewRoot          string `json:"newRoot"`
-	BeforeSHA256     string `json:"beforeSha256"`
-	ExpectedRewrites int    `json:"expectedRewrites"`
+	Home             string   `json:"home"`
+	SessionID        string   `json:"sessionId"`
+	SourceFile       string   `json:"sourceFile"`
+	TargetFile       string   `json:"targetFile"`
+	SourceSidecar    string   `json:"sourceSidecar,omitempty"`
+	TargetSidecar    string   `json:"targetSidecar,omitempty"`
+	OldRoot          string   `json:"oldRoot"`
+	NewRoot          string   `json:"newRoot"`
+	BeforeSHA256     string   `json:"beforeSha256"`
+	ExpectedRewrites int      `json:"expectedRewrites"`
+	ExcludedRoots    []string `json:"excludedRoots,omitempty"`
 }
 
 type ClaudeMemoryParams struct {
@@ -43,6 +45,7 @@ type CodexRolloutParams struct {
 	NewRoot          string   `json:"newRoot"`
 	BeforeSHA256     string   `json:"beforeSha256"`
 	ExpectedRewrites int      `json:"expectedRewrites"`
+	ExcludedRoots    []string `json:"excludedRoots,omitempty"`
 }
 
 type CodexGlobalStateParams struct {
@@ -52,6 +55,7 @@ type CodexGlobalStateParams struct {
 	NewRoot          string   `json:"newRoot"`
 	BeforeSHA256     string   `json:"beforeSha256"`
 	ExpectedRewrites int      `json:"expectedRewrites"`
+	ExcludedRoots    []string `json:"excludedRoots,omitempty"`
 }
 
 type CodexSQLiteRow struct {
@@ -67,17 +71,18 @@ type CodexSQLiteParams struct {
 }
 
 type KimiSessionParams struct {
-	Format           string `json:"format"`
-	Home             string `json:"home"`
-	SessionID        string `json:"sessionId"`
-	OldWorkspaceID   string `json:"oldWorkspaceId"`
-	NewWorkspaceID   string `json:"newWorkspaceId"`
-	SourceDir        string `json:"sourceDir"`
-	TargetDir        string `json:"targetDir"`
-	OldRoot          string `json:"oldRoot"`
-	NewRoot          string `json:"newRoot"`
-	BeforeDigest     string `json:"beforeDigest"`
-	ExpectedRewrites int    `json:"expectedRewrites,omitempty"`
+	Format           string   `json:"format"`
+	Home             string   `json:"home"`
+	SessionID        string   `json:"sessionId"`
+	OldWorkspaceID   string   `json:"oldWorkspaceId"`
+	NewWorkspaceID   string   `json:"newWorkspaceId"`
+	SourceDir        string   `json:"sourceDir"`
+	TargetDir        string   `json:"targetDir"`
+	OldRoot          string   `json:"oldRoot"`
+	NewRoot          string   `json:"newRoot"`
+	BeforeDigest     string   `json:"beforeDigest"`
+	ExpectedRewrites int      `json:"expectedRewrites,omitempty"`
+	ExcludedRoots    []string `json:"excludedRoots,omitempty"`
 }
 
 type KimiIndexRecord struct {
@@ -102,4 +107,5 @@ type KimiRegistryParams struct {
 	BeforeIndexSHA256    string                 `json:"beforeIndexSha256,omitempty"`
 	Mappings             []KimiWorkspaceMapping `json:"mappings"`
 	IndexRecords         []KimiIndexRecord      `json:"indexRecords,omitempty"`
+	ExcludedRoots        []string               `json:"excludedRoots,omitempty"`
 }

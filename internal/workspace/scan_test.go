@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/LumePure/aw-mover/internal/model"
@@ -100,9 +102,47 @@ func TestScanRecordsEmptyDirectories(t *testing.T) {
 	}
 }
 
+func TestScanRecordsWindowsJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows junction support")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	realDir := filepath.Join(source, "real")
+	link := filepath.Join(source, "link")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "file.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, realDir).CombinedOutput(); err != nil {
+		t.Skipf("cannot create junction: %v (%s)", err, output)
+	}
+	result, err := Scan(source, filepath.Join(root, "target"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Manifest.Symlinks) != 1 || result.Manifest.Symlinks[0].Path != "link" {
+		t.Fatalf("junctions=%#v", result.Manifest.Symlinks)
+	}
+	if hasBlockingCode(result.Findings, "unsupported-file-type") {
+		t.Fatalf("junction was classified as unsupported: %#v", result.Findings)
+	}
+}
+
 func hasBlocking(findings []model.Finding) bool {
 	for _, finding := range findings {
 		if finding.Blocking {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBlockingCode(findings []model.Finding, code string) bool {
+	for _, finding := range findings {
+		if finding.Blocking && finding.Code == code {
 			return true
 		}
 	}

@@ -104,6 +104,21 @@ func RewritePrefix(value, source, target string) (string, bool) {
 	return rewritten, true
 }
 
+// RewritePrefixExcept preserves values that belong to explicitly excluded
+// source subtrees, keeping workspace exclusions and session rewrites aligned.
+func RewritePrefixExcept(value, source, target string, excluded []string) (string, bool) {
+	if _, changed := RewritePrefix(value, source, target); !changed {
+		return value, false
+	}
+	for _, root := range excluded {
+		relation := RelationTo(value, root, "")
+		if relation == ExactSource || relation == UnderSource {
+			return value, false
+		}
+	}
+	return RewritePrefix(value, source, target)
+}
+
 func RewriteText(data []byte, source, target string) ([]byte, int) {
 	return NewTextMatcher(source, target).Rewrite(data)
 }

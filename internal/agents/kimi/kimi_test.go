@@ -62,3 +62,63 @@ func TestRewriteV2RegistryAndAppendIndex(t *testing.T) {
 		t.Fatalf("append=%d err=%v data=%s", appended, err, index)
 	}
 }
+
+func TestScanV2UsesWorkspaceIDFromSessionIndex(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, ".kimi-code")
+	source := filepath.Join(root, "source")
+	target := filepath.Join(root, "target")
+	canonicalID := pathmap.EncodeKimiWorkspace(source)
+	indexedID := "wd_source_previous-format"
+	sessionID := "session-indexed"
+	sessionDir := filepath.Join(home, "sessions", indexedID, sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	registry, _ := json.Marshal(map[string]any{
+		"version": 1,
+		"workspaces": map[string]any{
+			canonicalID: map[string]any{"root": source, "name": "source"},
+		},
+		"deleted_workspace_ids": []string{},
+	})
+	if err := os.WriteFile(filepath.Join(home, "workspaces.json"), registry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	index, _ := json.Marshal(indexLine{SessionID: sessionID, SessionDir: sessionDir, WorkDir: source})
+	if err := os.WriteFile(filepath.Join(home, "session_index.jsonl"), append(index, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Scan(home, source, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Assets) != 2 || len(result.Candidates) != 2 {
+		t.Fatalf("assets=%d candidates=%d findings=%#v", len(result.Assets), len(result.Candidates), result.Findings)
+	}
+	var params operations.KimiSessionParams
+	for _, candidate := range result.Candidates {
+		if candidate.Kind == "kimi-session-relocate" {
+			if err := json.Unmarshal(candidate.Params, &params); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if params.OldWorkspaceID != indexedID || params.SessionID != sessionID {
+		t.Fatalf("session params=%#v", params)
+	}
+}
+
+func TestInspectStateIgnoresPromptHistoryFields(t *testing.T) {
+	source := `C:\work\old`
+	target := `E:\work\new`
+	data := []byte(`{"cwd":"C:\\work\\old\\project","title":"C:\\work\\old\\project帮我看看","lastPrompt":"C:\\work\\old\\project继续","agents":{"agent-1":{"swarmItem":"C:\\work\\old\\project（历史提示）"}}}`)
+	inspected, err := inspectState(data, source, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inspected.Matches) != 1 || len(inspected.Unknown) != 0 {
+		t.Fatalf("matches=%d unknown=%d", len(inspected.Matches), len(inspected.Unknown))
+	}
+}

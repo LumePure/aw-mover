@@ -14,9 +14,10 @@ import (
 )
 
 type Options struct {
-	ClaudeHomes []string
-	CodexHomes  []string
-	KimiHomes   []string
+	ClaudeHomes   []string
+	CodexHomes    []string
+	KimiHomes     []string
+	ExcludedRoots []string
 }
 
 func DefaultOptions() (Options, error) {
@@ -27,7 +28,10 @@ func DefaultOptions() (Options, error) {
 	options := Options{
 		ClaudeHomes: []string{filepath.Join(home, ".claude")},
 		CodexHomes:  []string{filepath.Join(home, ".codex")},
-		KimiHomes:   []string{filepath.Join(home, ".kimi")},
+		KimiHomes: []string{
+			filepath.Join(home, ".kimi-code"),
+			filepath.Join(home, ".kimi"),
+		},
 	}
 	if configured := os.Getenv("CODEX_HOME"); configured != "" {
 		options.CodexHomes = append(options.CodexHomes, configured)
@@ -44,19 +48,19 @@ func DefaultOptions() (Options, error) {
 func Scan(ctx context.Context, source, target string, options Options) (agentscan.Result, error) {
 	var result agentscan.Result
 	for _, home := range normalizeHomes(options.ClaudeHomes) {
-		part, err := claude.Scan(home, source, target)
+		part, err := claude.Scan(home, source, target, options.ExcludedRoots...)
 		if err != nil {
 			return result, err
 		}
 		result.Merge(part)
 	}
-	part, err := codex.Scan(ctx, normalizeHomes(options.CodexHomes), source, target)
+	part, err := codex.Scan(ctx, normalizeHomes(options.CodexHomes), source, target, options.ExcludedRoots...)
 	if err != nil {
 		return result, err
 	}
 	result.Merge(part)
 	for _, home := range normalizeHomes(options.KimiHomes) {
-		part, err := kimi.Scan(home, source, target)
+		part, err := kimi.Scan(home, source, target, options.ExcludedRoots...)
 		if err != nil {
 			return result, err
 		}

@@ -76,6 +76,46 @@ func TestGlobalStateOnlyRewritesKnownPathFields(t *testing.T) {
 	}
 }
 
+func TestGlobalStateRewritesKnownWorkspaceIndexFields(t *testing.T) {
+	source := `C:\work\old`
+	target := `E:\work\new`
+	data := []byte(`{"local-projects":{"p":{"rootPaths":["C:\\work\\old\\pkg"]}},"electron-saved-workspace-roots":["C:\\work\\old"],"note":"C:\\work\\old"}`)
+	inspected, err := inspectGlobalState(data, source, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inspected.Matches) != 2 || len(inspected.Unknown) != 1 {
+		t.Fatalf("matches=%d unknown=%d", len(inspected.Matches), len(inspected.Unknown))
+	}
+	rewritten, count, err := RewriteGlobalState(data, source, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 || !strings.Contains(string(rewritten), `"note": "C:\\work\\old"`) {
+		t.Fatalf("count=%d rewritten=%s", count, rewritten)
+	}
+}
+
+func TestGlobalStateIgnoresPromptHistory(t *testing.T) {
+	source := `C:\work\old`
+	target := `E:\work\new`
+	data := []byte(`{"electron-persisted-atom-state":{"prompt-history":{"session":["C:\\work\\old继续"]}},"project-order":["C:\\work\\old"]}`)
+	inspected, err := inspectGlobalState(data, source, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inspected.Matches) != 1 || len(inspected.Unknown) != 0 {
+		t.Fatalf("matches=%d unknown=%d", len(inspected.Matches), len(inspected.Unknown))
+	}
+	rewritten, count, err := RewriteGlobalState(data, source, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || !strings.Contains(string(rewritten), `"C:\\work\\old继续"`) {
+		t.Fatalf("count=%d rewritten=%s", count, rewritten)
+	}
+}
+
 func quote(value string) string {
 	data, _ := json.Marshal(value)
 	return string(data)

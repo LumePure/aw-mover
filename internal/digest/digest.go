@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/LumePure/aw-mover/internal/fsutil"
 )
 
 func File(path string) (string, error) {
@@ -62,7 +64,7 @@ func Path(path string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsLink(current, entry) {
 			target, err := os.Readlink(current)
 			if err != nil {
 				return err

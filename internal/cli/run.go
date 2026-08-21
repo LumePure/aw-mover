@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/LumePure/aw-mover/internal/agents"
+	"github.com/LumePure/aw-mover/internal/bundle"
 	"github.com/LumePure/aw-mover/internal/model"
 	"github.com/LumePure/aw-mover/internal/planner"
 	"github.com/LumePure/aw-mover/internal/scanner"
@@ -64,6 +65,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runVerify(ctx, args[1:], stdout, stderr)
 	case "undo":
 		return runUndo(ctx, args[1:], stdout, stderr)
+	case "backup":
+		return runBackup(ctx, args[1:], stdout, stderr)
+	case "restore":
+		return runRestore(ctx, args[1:], stdout, stderr)
 	case "version", "--version", "-version":
 		_, _ = fmt.Fprintln(stdout, Version)
 		return nil
@@ -82,6 +87,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	source := flags.String("source", "", "source workspace directory")
 	target := flags.String("target", "", "target workspace directory")
 	out := flags.String("out", "", "scan report path")
+	mergeExisting := flags.Bool("merge-existing", false, "preserve target-only entries and merge source entries")
 	var excludes, claudeHomes, codexHomes, kimiHomes stringList
 	flags.Var(&excludes, "exclude", "source-relative path to exclude (repeatable)")
 	flags.Var(&claudeHomes, "claude-home", "override Claude Code home (repeatable)")
@@ -107,7 +113,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		homes.KimiHomes = kimiHomes
 	}
 	report, err := scanner.Scan(ctx, scanner.Options{
-		Source: *source, Target: *target, Excludes: excludes, Agents: homes,
+		Source: *source, Target: *target, Excludes: excludes, MergeExisting: *mergeExisting, Agents: homes,
 	})
 	if err != nil {
 		return err
@@ -223,16 +229,112 @@ func runUndo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	return nil
 }
 
+func runBackup(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	out := flags.String("out", "", "full agent-state bundle path")
+	skip := flags.Bool("skip-process-check", false, "allow backup while agent processes are detected")
+	var mappings, claudeHomes, codexHomes, kimiHomes stringList
+	flags.Var(&mappings, "map", "workspace mapping SOURCE=TARGET (repeatable)")
+	flags.Var(&claudeHomes, "claude-home", "override Claude Code home (repeatable)")
+	flags.Var(&codexHomes, "codex-home", "override Codex home (repeatable)")
+	flags.Var(&kimiHomes, "kimi-home", "override KimiCode home (repeatable)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *out == "" {
+		return fmt.Errorf("backup requires --out")
+	}
+	homes, err := configuredHomes(claudeHomes, codexHomes, kimiHomes)
+	if err != nil {
+		return err
+	}
+	parsed, err := parseMappings(mappings)
+	if err != nil {
+		return err
+	}
+	report, err := bundle.ExportFull(ctx, bundle.FullExportOptions{Output: *out, Agents: homes, Mappings: parsed, SkipProcessCheck: *skip})
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "backup: %s\nentries: %d  files: %d  bytes: %d\n", report.Path, report.Entries, report.Files, report.Bytes)
+	return nil
+}
+
+func runRestore(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	bundlePath := flags.String("bundle", "", "full agent-state bundle path")
+	mode := flags.String("mode", string(bundle.ConflictSkip), "conflict mode: skip|keep-local|overwrite")
+	skip := flags.Bool("skip-process-check", false, "allow restore while agent processes are detected")
+	var mappings, claudeHomes, codexHomes, kimiHomes stringList
+	flags.Var(&mappings, "map", "workspace mapping SOURCE=TARGET (repeatable)")
+	flags.Var(&claudeHomes, "claude-home", "override Claude Code home (repeatable)")
+	flags.Var(&codexHomes, "codex-home", "override Codex home (repeatable)")
+	flags.Var(&kimiHomes, "kimi-home", "override KimiCode home (repeatable)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *bundlePath == "" {
+		return fmt.Errorf("restore requires --bundle")
+	}
+	homes, err := configuredHomes(claudeHomes, codexHomes, kimiHomes)
+	if err != nil {
+		return err
+	}
+	parsed, err := parseMappings(mappings)
+	if err != nil {
+		return err
+	}
+	report, err := bundle.ImportFull(ctx, bundle.FullImportOptions{Bundle: *bundlePath, Agents: homes, Mappings: parsed, Mode: bundle.ConflictMode(*mode), SkipProcessCheck: *skip})
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "restore: %s\nimported: %d  skipped: %d  files: %d\n", report.Transaction, report.Imported, report.Skipped, report.Files)
+	return nil
+}
+
+func configuredHomes(claudeHomes, codexHomes, kimiHomes stringList) (agents.Options, error) {
+	homes, err := agents.DefaultOptions()
+	if err != nil {
+		return homes, err
+	}
+	if len(claudeHomes) > 0 {
+		homes.ClaudeHomes = claudeHomes
+	}
+	if len(codexHomes) > 0 {
+		homes.CodexHomes = codexHomes
+	}
+	if len(kimiHomes) > 0 {
+		homes.KimiHomes = kimiHomes
+	}
+	return homes, nil
+}
+
+func parseMappings(values stringList) ([]bundle.PathMapping, error) {
+	result := make([]bundle.PathMapping, 0, len(values))
+	for _, raw := range values {
+		source, target, ok := strings.Cut(raw, "=")
+		if !ok || strings.TrimSpace(source) == "" || strings.TrimSpace(target) == "" {
+			return nil, fmt.Errorf("mapping must be SOURCE=TARGET")
+		}
+		result = append(result, bundle.PathMapping{Source: strings.TrimSpace(source), Target: strings.TrimSpace(target)})
+	}
+	return result, nil
+}
+
 func printUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, `awm - migrate a workspace and its agent sessions
 
 Usage:
-  awm scan   --source PATH --target PATH [--exclude REL ...]
+	awm scan   --source PATH --target PATH [--merge-existing] [--exclude REL ...]
   awm plan   --scan SCAN.json [--resolve REF_ID=rewrite|historical|external ...]
   awm apply  --plan PLAN.json
-  awm verify --journal JOURNAL.json
-  awm undo   --journal JOURNAL.json
-  awm version`)
+	awm verify --journal JOURNAL.json
+	awm undo   --journal JOURNAL.json
+	awm backup --out FULL-BACKUP.zip [--map SOURCE=TARGET ...]
+	awm restore --bundle FULL-BACKUP.zip [--map SOURCE=TARGET ...] [--mode skip|keep-local|overwrite]
+	awm version`)
 }
 
 func Main(args []string) int {

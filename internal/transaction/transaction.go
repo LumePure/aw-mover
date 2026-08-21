@@ -2,6 +2,7 @@ package transaction
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/LumePure/aw-mover/internal/digest"
 	"github.com/LumePure/aw-mover/internal/model"
+	"github.com/LumePure/aw-mover/internal/operations"
+	"github.com/LumePure/aw-mover/internal/pathmap"
 	"github.com/LumePure/aw-mover/internal/processcheck"
 	"github.com/LumePure/aw-mover/internal/state"
 	"github.com/LumePure/aw-mover/internal/workspace"
@@ -50,14 +53,14 @@ func Apply(ctx context.Context, planPath string, options ApplyOptions) (string, 
 	if err := validatePlan(plan); err != nil {
 		return "", journal, err
 	}
-	current, err := workspace.Scan(plan.Source, plan.Target, plan.Excludes)
+	current, err := workspace.ScanWithOptions(plan.Source, plan.Target, plan.Excludes, workspace.ScanOptions{MergeExisting: plan.MergeExisting})
 	if err != nil {
 		return "", journal, err
 	}
 	if current.Manifest.TreeDigest != plan.Workspace.TreeDigest || !reflect.DeepEqual(current.Manifest, plan.Workspace) {
 		return "", journal, fmt.Errorf("workspace changed since plan %s was created", plan.ID)
 	}
-	if currentHasBlocking(current.Findings) {
+	if currentHasBlocking(current.Findings, plan) {
 		return "", journal, fmt.Errorf("workspace preflight has blocking findings")
 	}
 
@@ -169,13 +172,50 @@ func validatePlan(plan model.Plan) error {
 	return nil
 }
 
-func currentHasBlocking(findings []model.Finding) bool {
+func currentHasBlocking(findings []model.Finding, plan model.Plan) bool {
+	reviewed := reviewedFindingPaths(plan)
 	for _, finding := range findings {
+		if !finding.Blocking {
+			continue
+		}
+		if finding.Code == "unknown-workspace-reference" && len(finding.Paths) == 1 {
+			if _, ok := reviewed[pathmap.CompareKey(finding.Paths[0])]; ok {
+				continue
+			}
+		}
 		if finding.Blocking {
 			return true
 		}
 	}
 	return false
+}
+
+func reviewedFindingPaths(plan model.Plan) map[string]struct{} {
+	paths := map[string]struct{}{}
+	for _, reference := range plan.ReviewedReferences {
+		if reference.Path == "" {
+			continue
+		}
+		switch reference.Classification {
+		case model.ClassRewrite, model.ClassHistorical, model.ClassExternal:
+			paths[pathmap.CompareKey(reference.Path)] = struct{}{}
+		}
+	}
+	// Plans created before reviewedReferences was persisted can still be
+	// applied when their reviewed rewrite operation is present.
+	for _, operation := range plan.Operations {
+		if operation.ID != model.OperationWorkspaceRewriteReviewed || operation.Kind != model.OperationWorkspaceRewriteText {
+			continue
+		}
+		var params operations.WorkspaceRewriteTextParams
+		if err := json.Unmarshal(operation.Params, &params); err != nil {
+			continue
+		}
+		for _, relative := range params.RelativePaths {
+			paths[pathmap.CompareKey(filepath.Join(plan.Source, filepath.FromSlash(relative)))] = struct{}{}
+		}
+	}
+	return paths
 }
 
 func acquireLock() (func(), error) {

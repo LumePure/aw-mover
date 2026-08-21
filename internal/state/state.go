@@ -90,11 +90,30 @@ func WriteJSONAtomic(path string, value any) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	// Windows antivirus / endpoint-protection filters briefly hold a handle on a
+	// freshly written temp file while they scan it, which makes the commit rename
+	// fail with ERROR_ACCESS_DENIED. Retry for a short window; the scan releases
+	// the handle in well under a second, so a few attempts are enough.
+	if err := renameWithRetry(tmpPath, path, os.Rename, time.Sleep); err != nil {
 		return err
 	}
 	committed = true
 	return nil
+}
+
+const maxRenameAttempts = 6
+
+func renameWithRetry(source, target string, rename func(string, string) error, sleep func(time.Duration)) error {
+	var renameErr error
+	for attempt := 0; attempt < maxRenameAttempts; attempt++ {
+		if renameErr = rename(source, target); renameErr == nil {
+			return nil
+		}
+		if attempt+1 < maxRenameAttempts {
+			sleep(time.Duration(100*(attempt+1)) * time.Millisecond)
+		}
+	}
+	return renameErr
 }
 
 func ReadJSON(path string, value any) error {

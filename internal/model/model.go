@@ -122,6 +122,15 @@ type Operation struct {
 	Params    json.RawMessage `json:"params"`
 }
 
+// ReviewedReference records a blocking workspace reference that was explicitly
+// classified while creating the plan. Apply uses it to validate the same
+// source state without asking the reviewer to repeat the decision.
+type ReviewedReference struct {
+	ID             string         `json:"id"`
+	Path           string         `json:"path"`
+	Classification Classification `json:"classification"`
+}
+
 type ScanReport struct {
 	SchemaVersion int               `json:"schemaVersion"`
 	ID            string            `json:"id"`
@@ -129,6 +138,7 @@ type ScanReport struct {
 	Source        string            `json:"source"`
 	Target        string            `json:"target"`
 	Excludes      []string          `json:"excludes,omitempty"`
+	MergeExisting bool              `json:"mergeExisting,omitempty"`
 	Workspace     WorkspaceManifest `json:"workspace"`
 	AgentHomes    []AgentHome       `json:"agentHomes,omitempty"`
 	Assets        []Asset           `json:"assets,omitempty"`
@@ -147,17 +157,19 @@ func (r ScanReport) HasBlockingFindings() bool {
 }
 
 type Plan struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	ID            string            `json:"id"`
-	ScanID        string            `json:"scanId"`
-	CreatedAt     time.Time         `json:"createdAt"`
-	Source        string            `json:"source"`
-	Target        string            `json:"target"`
-	Excludes      []string          `json:"excludes,omitempty"`
-	Workspace     WorkspaceManifest `json:"workspace"`
-	AgentHomes    []AgentHome       `json:"agentHomes,omitempty"`
-	Findings      []Finding         `json:"findings,omitempty"`
-	Operations    []Operation       `json:"operations"`
+	SchemaVersion      int                 `json:"schemaVersion"`
+	ID                 string              `json:"id"`
+	ScanID             string              `json:"scanId"`
+	CreatedAt          time.Time           `json:"createdAt"`
+	Source             string              `json:"source"`
+	Target             string              `json:"target"`
+	Excludes           []string            `json:"excludes,omitempty"`
+	MergeExisting      bool                `json:"mergeExisting,omitempty"`
+	Workspace          WorkspaceManifest   `json:"workspace"`
+	AgentHomes         []AgentHome         `json:"agentHomes,omitempty"`
+	ReviewedReferences []ReviewedReference `json:"reviewedReferences,omitempty"`
+	Findings           []Finding           `json:"findings,omitempty"`
+	Operations         []Operation         `json:"operations"`
 }
 
 func (p Plan) HasBlockingFindings() bool {
@@ -204,13 +216,14 @@ type Journal struct {
 }
 
 const (
-	OperationWorkspaceCopy        = "workspace-copy"
-	OperationWorkspaceRewriteText = "workspace-rewrite-text"
-	OperationClaudeSession        = "claude-session-relocate"
-	OperationClaudeMemory         = "claude-memory-relocate"
-	OperationCodexRollout         = "codex-rollout-rewrite"
-	OperationCodexGlobalState     = "codex-global-state-rewrite"
-	OperationCodexSQLite          = "codex-sqlite-update"
-	OperationKimiSession          = "kimi-session-relocate"
-	OperationKimiRegistry         = "kimi-registry-update"
+	OperationWorkspaceCopy            = "workspace-copy"
+	OperationWorkspaceRewriteText     = "workspace-rewrite-text"
+	OperationWorkspaceRewriteReviewed = "workspace-rewrite-reviewed-paths"
+	OperationClaudeSession            = "claude-session-relocate"
+	OperationClaudeMemory             = "claude-memory-relocate"
+	OperationCodexRollout             = "codex-rollout-rewrite"
+	OperationCodexGlobalState         = "codex-global-state-rewrite"
+	OperationCodexSQLite              = "codex-sqlite-update"
+	OperationKimiSession              = "kimi-session-relocate"
+	OperationKimiRegistry             = "kimi-registry-update"
 )
