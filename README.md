@@ -4,6 +4,16 @@
 
 Status: early development. Use a backup for important workspaces and inspect the generated plan before applying it.
 
+## Local Migration Reference
+
+The repository's local historical migration package is available at:
+
+```text
+docs/_local-reference/migration-20260821/
+```
+
+See [docs/迁移材料参考索引-20260821.md](docs/迁移材料参考索引-20260821.md) for its contents and how to use it during development. This directory is intentionally ignored by Git because it contains large backups, agent sessions, databases, and sensitive configuration snapshots. It is reference evidence only; create sanitized fixtures before adding tests or publishing examples.
+
 ## Why
 
 Copying a project directory is not only a filesystem operation. Agent clients persist absolute working directories in JSONL files, registries, and SQLite databases. Copying the workspace without updating those records can hide sessions or reopen them in the old path.

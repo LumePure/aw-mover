@@ -6,3 +6,6 @@
 *.exe
 *.test
 *.tmp
+
+# Local migration evidence contains large backups, sessions, databases, and sensitive config.
+/docs/_local-reference/

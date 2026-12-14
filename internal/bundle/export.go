@@ -671,15 +671,25 @@ func inspectCodexRollout(path string) (string, time.Time, json.RawMessage, error
 				var kind string
 				_ = json.Unmarshal(record["type"], &kind)
 				if kind == "session_meta" {
+					// source can be a plain string ("cli") or an object for spawned
+					// subagent threads ({"subagent": {...}}); keep it as raw JSON so
+					// either shape unmarshals successfully.
 					var payload struct {
-						ID            string `json:"id"`
-						ModelProvider string `json:"model_provider"`
-						Source        string `json:"source"`
+						ID            string          `json:"id"`
+						ModelProvider string          `json:"model_provider"`
+						Source        json.RawMessage `json:"source"`
 					}
 					if json.Unmarshal(record["payload"], &payload) == nil {
 						sessionID = payload.ID
 						meta.ModelProvider = payload.ModelProvider
-						meta.Source = payload.Source
+						if len(payload.Source) > 0 {
+							var sourceText string
+							if json.Unmarshal(payload.Source, &sourceText) == nil {
+								meta.Source = sourceText
+							} else {
+								meta.Source = string(payload.Source)
+							}
+						}
 					}
 				}
 			}
